@@ -15,6 +15,7 @@ import {
   mainMenu,
   MENU_TEXT,
   splitCountKeyboard,
+  yesNoSplitKeyboard,
 } from "./menu.js";
 
 type Mode =
@@ -90,12 +91,23 @@ export function setupBot(bot: Bot<MyContext>) {
       return;
     }
     if (action === "done") return handleDone(ctx);
+    if (action === "pecah_yes") {
+      ctx.session.step = 5;
+      await ctx.reply("Pecah berapa kontak per file?", {
+        reply_markup: splitCountKeyboard(),
+      });
+      return;
+    }
+    if (action === "pecah_no") {
+      await finalizeVcf(ctx, 0);
+      return;
+    }
     if (action === "split_50" || action === "split_100") {
-      await runSplitVcfContacts(ctx, action === "split_50" ? 50 : 100);
+      await runSplitForMode(ctx, action === "split_50" ? 50 : 100);
       return;
     }
     if (action === "split_custom") {
-      ctx.session.step = 3;
+      ctx.session.step = 6;
       await ctx.reply("Berapa kontak per file?", {
         reply_markup: cancelKeyboard(),
       });
@@ -253,7 +265,8 @@ async function handleText(ctx: MyContext) {
   switch (mode) {
     case "txt_to_vcf": {
       if (ctx.session.step === 2) return applyContactName(ctx, text);
-      if (ctx.session.step === 3) return finalizeVcf(ctx, text);
+      if (ctx.session.step === 3) return askPecah(ctx, text);
+      if (ctx.session.step === 6) return finalizeVcfFromText(ctx, text);
       await ctx.reply("Kirim file .txt dulu.");
       return;
     }
@@ -261,7 +274,8 @@ async function handleText(ctx: MyContext) {
     case "text_to_vcf": {
       if (ctx.session.step === 1) return processVcfInput(ctx, text);
       if (ctx.session.step === 2) return applyContactName(ctx, text);
-      if (ctx.session.step === 3) return finalizeVcf(ctx, text);
+      if (ctx.session.step === 3) return askPecah(ctx, text);
+      if (ctx.session.step === 6) return finalizeVcfFromText(ctx, text);
       return;
     }
 
@@ -310,7 +324,7 @@ async function handleText(ctx: MyContext) {
     }
 
     case "split_vcf_contacts": {
-      if (ctx.session.step !== 3) {
+      if (ctx.session.step !== 6) {
         await ctx.reply("Pilih jumlah lewat tombol.");
         return;
       }
@@ -319,7 +333,7 @@ async function handleText(ctx: MyContext) {
         await ctx.reply("Angka tidak valid.");
         return;
       }
-      await runSplitVcfContacts(ctx, n);
+      await runSplitForMode(ctx, n);
       return;
     }
 
@@ -406,13 +420,23 @@ async function applyContactName(ctx: MyContext, text: string) {
   await ctx.reply("Nama file?", { reply_markup: cancelKeyboard() });
 }
 
-async function finalizeVcf(ctx: MyContext, fileBaseName: string) {
+async function askPecah(ctx: MyContext, fileBaseName: string) {
+  const contactName = ctx.session.data.contactName as string;
+  ctx.session.data.fileBaseName =
+    fileBaseName.trim() || contactName || "contacts";
+  ctx.session.step = 4;
+  await ctx.reply("Pecah jadi banyak file?", {
+    reply_markup: yesNoSplitKeyboard(),
+  });
+}
+
+function buildContactsFromGroups(ctx: MyContext): {
+  name: string;
+  tel: string;
+}[] {
   const groups = ctx.session.data.groups as NumberGroup[] | undefined;
   const contactName = ctx.session.data.contactName as string;
-  if (!groups || groups.length === 0) {
-    resetSession(ctx);
-    return;
-  }
+  if (!groups) return [];
   const contacts: { name: string; tel: string }[] = [];
   for (const g of groups) {
     const baseName = g.name || contactName || "Contact";
@@ -420,12 +444,36 @@ async function finalizeVcf(ctx: MyContext, fileBaseName: string) {
       contacts.push({ name: `${baseName} ${i + 1}`, tel });
     });
   }
-  const base = safeFilename(fileBaseName.trim() || contactName || "contacts");
-  await ctx.replyWithDocument(
-    new InputFile(Buffer.from(buildVcf(contacts), "utf-8"), `${base}.vcf`),
-    { caption: `${contacts.length} kontak` },
+  return contacts;
+}
+
+async function finalizeVcf(ctx: MyContext, perFile: number) {
+  const contacts = buildContactsFromGroups(ctx);
+  if (contacts.length === 0) {
+    resetSession(ctx);
+    return;
+  }
+  const base = safeFilename(
+    (ctx.session.data.fileBaseName as string) || "contacts",
   );
+  if (perFile > 0 && contacts.length > perFile) {
+    await sendVcfChunks(ctx, splitVcfByCount(contacts, perFile), base);
+  } else {
+    await ctx.replyWithDocument(
+      new InputFile(Buffer.from(buildVcf(contacts), "utf-8"), `${base}.vcf`),
+      { caption: `${contacts.length} kontak` },
+    );
+  }
   resetSession(ctx);
+}
+
+async function finalizeVcfFromText(ctx: MyContext, text: string) {
+  const n = parseInt(text.trim(), 10);
+  if (!Number.isFinite(n) || n < 1) {
+    await ctx.reply("Angka tidak valid.");
+    return;
+  }
+  await finalizeVcf(ctx, n);
 }
 
 async function finalizeTxt(ctx: MyContext, fileBaseName: string) {
@@ -459,7 +507,13 @@ async function sendVcfChunks(
   }
 }
 
-async function runSplitVcfContacts(ctx: MyContext, n: number) {
+async function runSplitForMode(ctx: MyContext, n: number) {
+  const mode = ctx.session.mode;
+  if (mode === "txt_to_vcf" || mode === "text_to_vcf") {
+    await finalizeVcf(ctx, n);
+    return;
+  }
+  // split_vcf_contacts
   const contacts = ctx.session.data.contacts as
     | { name: string; tel: string }[]
     | undefined;

@@ -29,6 +29,14 @@ export function doneKeyboard(): InlineKeyboard {
     .text("Batal", "m:cancel");
 }
 
+export function yesNoSplitKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("Ya", "m:pecah_yes")
+    .text("Tidak", "m:pecah_no")
+    .row()
+    .text("Batal", "m:cancel");
+}
+
 export function splitCountKeyboard(): InlineKeyboard {
   return new InlineKeyboard()
     .text("50", "m:split_50")
