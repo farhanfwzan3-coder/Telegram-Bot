@@ -12,7 +12,6 @@ import {
 import {
   cancelKeyboard,
   doneKeyboard,
-  filenameChoiceKeyboard,
   mainMenu,
   MENU_TEXT,
   splitCountKeyboard,
@@ -29,6 +28,10 @@ type Mode =
   | "merge_vcf"
   | "merge_txt";
 
+// Steps:
+// 1 = await initial input (file/text)
+// 2 = await nama kontak (VCF gen) | await jumlah (split) | await nama file (txt out / merge)
+// 3 = await nama file (after nama kontak) | await custom jumlah (split_vcf_contacts)
 interface SessionData {
   mode: Mode | null;
   step: number;
@@ -87,16 +90,8 @@ export function setupBot(bot: Bot<MyContext>) {
       return;
     }
     if (action === "done") return handleDone(ctx);
-    if (action === "fname_same")
-      return finalizeVcf(ctx, ctx.session.data.contactName as string);
-    if (action === "fname_custom") {
-      ctx.session.step = 5;
-      await ctx.reply("Nama file?", { reply_markup: cancelKeyboard() });
-      return;
-    }
     if (action === "split_50" || action === "split_100") {
-      const n = action === "split_50" ? 50 : 100;
-      await runSplitVcfContacts(ctx, n);
+      await runSplitVcfContacts(ctx, action === "split_50" ? 50 : 100);
       return;
     }
     if (action === "split_custom") {
@@ -133,7 +128,6 @@ export function setupBot(bot: Bot<MyContext>) {
 }
 
 async function promptForMode(ctx: MyContext) {
-  const kb = cancelKeyboard();
   const prompts: Record<Mode, string> = {
     txt_to_vcf: "Kirim file .txt",
     text_to_vcf: "Kirim daftar nomor",
@@ -146,9 +140,9 @@ async function promptForMode(ctx: MyContext) {
     merge_txt: "Kirim file .txt (≥2), lalu Selesai",
   };
   const mode = ctx.session.mode!;
-  const useDoneKb = mode === "merge_vcf" || mode === "merge_txt";
+  const isMerge = mode === "merge_vcf" || mode === "merge_txt";
   await ctx.reply(prompts[mode], {
-    reply_markup: useDoneKb ? doneKeyboard() : kb,
+    reply_markup: isMerge ? doneKeyboard() : cancelKeyboard(),
   });
 }
 
@@ -173,13 +167,11 @@ async function handleDocument(ctx: MyContext) {
         await ctx.reply("VCF kosong.");
         return;
       }
-      const txt = contacts.map((c) => c.tel).join("\n");
-      const outName = safeFilename(fname.replace(/\.[^.]+$/, "")) + ".txt";
-      await ctx.replyWithDocument(
-        new InputFile(Buffer.from(txt, "utf-8"), outName),
-        { caption: `${contacts.length} nomor` },
-      );
-      resetSession(ctx);
+      ctx.session.data.numbers = contacts.map((c) => c.tel);
+      ctx.session.step = 2;
+      await ctx.reply(`${contacts.length} nomor. Nama file?`, {
+        reply_markup: cancelKeyboard(),
+      });
       return;
     }
     case "split_vcf_files": {
@@ -258,55 +250,42 @@ async function handleText(ctx: MyContext) {
   const mode = ctx.session.mode!;
   const text = ctx.message!.text!;
 
-  if (ctx.session.step === 5) {
-    await finalizeVcf(
-      ctx,
-      text.trim() || (ctx.session.data.contactName as string),
-    );
-    return;
-  }
-
   switch (mode) {
     case "txt_to_vcf": {
-      if (ctx.session.step === 2) {
-        await applyContactName(ctx, text);
-        return;
-      }
-      if (ctx.session.step === 3) {
-        await applyLimit(ctx, text);
-        return;
-      }
+      if (ctx.session.step === 2) return applyContactName(ctx, text);
+      if (ctx.session.step === 3) return finalizeVcf(ctx, text);
       await ctx.reply("Kirim file .txt dulu.");
       return;
     }
 
     case "text_to_vcf": {
-      if (ctx.session.step === 1) {
-        await processVcfInput(ctx, text);
-        return;
-      }
-      if (ctx.session.step === 2) {
-        await applyContactName(ctx, text);
-        return;
-      }
-      if (ctx.session.step === 3) {
-        await applyLimit(ctx, text);
-        return;
-      }
+      if (ctx.session.step === 1) return processVcfInput(ctx, text);
+      if (ctx.session.step === 2) return applyContactName(ctx, text);
+      if (ctx.session.step === 3) return finalizeVcf(ctx, text);
       return;
     }
 
     case "text_to_txt": {
-      const numbers = extractNumbers(text);
-      if (numbers.length === 0) {
-        await ctx.reply("Tidak ada nomor.");
+      if (ctx.session.step === 1) {
+        const numbers = extractNumbers(text);
+        if (numbers.length === 0) {
+          await ctx.reply("Tidak ada nomor.");
+          return;
+        }
+        ctx.session.data.numbers = numbers;
+        ctx.session.step = 2;
+        await ctx.reply(`${numbers.length} nomor. Nama file?`, {
+          reply_markup: cancelKeyboard(),
+        });
         return;
       }
-      await ctx.replyWithDocument(
-        new InputFile(Buffer.from(numbers.join("\n"), "utf-8"), "numbers.txt"),
-        { caption: `${numbers.length} nomor` },
-      );
-      resetSession(ctx);
+      if (ctx.session.step === 2) return finalizeTxt(ctx, text);
+      return;
+    }
+
+    case "vcf_to_txt": {
+      if (ctx.session.step === 2) return finalizeTxt(ctx, text);
+      await ctx.reply("Kirim file .vcf dulu.");
       return;
     }
 
@@ -325,8 +304,7 @@ async function handleText(ctx: MyContext) {
         tel: string;
       }[];
       const baseName = (ctx.session.data.sourceName as string) || "split";
-      const chunks = splitIntoNFiles(contacts, n);
-      await sendVcfChunks(ctx, chunks, baseName);
+      await sendVcfChunks(ctx, splitIntoNFiles(contacts, n), baseName);
       resetSession(ctx);
       return;
     }
@@ -375,12 +353,93 @@ async function handleText(ctx: MyContext) {
     }
 
     case "merge_vcf":
-    case "merge_txt":
+    case "merge_txt": {
+      if (ctx.session.step === 2) {
+        await finalizeMerge(ctx, text);
+        return;
+      }
       await ctx.reply("Kirim file, lalu Selesai.", {
         reply_markup: doneKeyboard(),
       });
       return;
+    }
   }
+}
+
+async function processVcfInput(ctx: MyContext, content: string) {
+  const groups = parseGroupedNumbers(content);
+  const total = groups.reduce((s, g) => s + g.numbers.length, 0);
+  if (total === 0) {
+    await ctx.reply("Tidak ada nomor.");
+    return;
+  }
+  ctx.session.data.groups = groups;
+  const allNamed = groups.every((g) => g.name);
+
+  if (allNamed) {
+    ctx.session.data.contactName = groups[0].name;
+    ctx.session.step = 3;
+    const summary = groups.map((g) => `${g.name}: ${g.numbers.length}`).join(", ");
+    await ctx.reply(`${total} nomor (${summary}). Nama file?`, {
+      reply_markup: cancelKeyboard(),
+    });
+    return;
+  }
+
+  ctx.session.step = 2;
+  await ctx.reply(`${total} nomor. Nama kontak?`, {
+    reply_markup: cancelKeyboard(),
+  });
+}
+
+async function applyContactName(ctx: MyContext, text: string) {
+  const contactName = text.trim() || "Contact";
+  ctx.session.data.contactName = contactName;
+  const groups = ctx.session.data.groups as NumberGroup[] | undefined;
+  if (groups) {
+    ctx.session.data.groups = groups.map((g) => ({
+      name: contactName,
+      numbers: g.numbers,
+    }));
+  }
+  ctx.session.step = 3;
+  await ctx.reply("Nama file?", { reply_markup: cancelKeyboard() });
+}
+
+async function finalizeVcf(ctx: MyContext, fileBaseName: string) {
+  const groups = ctx.session.data.groups as NumberGroup[] | undefined;
+  const contactName = ctx.session.data.contactName as string;
+  if (!groups || groups.length === 0) {
+    resetSession(ctx);
+    return;
+  }
+  const contacts: { name: string; tel: string }[] = [];
+  for (const g of groups) {
+    const baseName = g.name || contactName || "Contact";
+    g.numbers.forEach((tel, i) => {
+      contacts.push({ name: `${baseName} ${i + 1}`, tel });
+    });
+  }
+  const base = safeFilename(fileBaseName.trim() || contactName || "contacts");
+  await ctx.replyWithDocument(
+    new InputFile(Buffer.from(buildVcf(contacts), "utf-8"), `${base}.vcf`),
+    { caption: `${contacts.length} kontak` },
+  );
+  resetSession(ctx);
+}
+
+async function finalizeTxt(ctx: MyContext, fileBaseName: string) {
+  const numbers = ctx.session.data.numbers as string[] | undefined;
+  if (!numbers || numbers.length === 0) {
+    resetSession(ctx);
+    return;
+  }
+  const base = safeFilename(fileBaseName.trim() || "numbers");
+  await ctx.replyWithDocument(
+    new InputFile(Buffer.from(numbers.join("\n"), "utf-8"), `${base}.txt`),
+    { caption: `${numbers.length} nomor` },
+  );
+  resetSession(ctx);
 }
 
 async function sendVcfChunks(
@@ -410,135 +469,45 @@ async function runSplitVcfContacts(ctx: MyContext, n: number) {
     return;
   }
   const baseName = (ctx.session.data.sourceName as string) || "split";
-  const chunks = splitVcfByCount(contacts, n);
-  await sendVcfChunks(ctx, chunks, baseName);
-  resetSession(ctx);
-}
-
-async function applyContactName(ctx: MyContext, text: string) {
-  const contactName = text.trim() || "Contact";
-  ctx.session.data.contactName = contactName;
-  const groups = ctx.session.data.groups as NumberGroup[] | undefined;
-  if (groups) {
-    ctx.session.data.groups = groups.map((g) => ({
-      name: contactName,
-      numbers: g.numbers,
-    }));
-  }
-  await askLimit(ctx);
-}
-
-async function askLimit(ctx: MyContext) {
-  ctx.session.step = 3;
-  await ctx.reply("Max kontak per file? (kirim 0 = tanpa batas)", {
-    reply_markup: cancelKeyboard(),
-  });
-}
-
-async function applyLimit(ctx: MyContext, text: string) {
-  const n = parseInt(text.trim(), 10);
-  if (!Number.isFinite(n) || n < 0) {
-    await ctx.reply("Angka tidak valid.");
-    return;
-  }
-  ctx.session.data.maxPerFile = n;
-  ctx.session.step = 4;
-  await ctx.reply("Nama file?", { reply_markup: filenameChoiceKeyboard() });
-}
-
-async function processVcfInput(ctx: MyContext, content: string) {
-  const groups = parseGroupedNumbers(content);
-  const total = groups.reduce((s, g) => s + g.numbers.length, 0);
-  if (total === 0) {
-    await ctx.reply("Tidak ada nomor.");
-    return;
-  }
-  ctx.session.data.groups = groups;
-  const allNamed = groups.every((g) => g.name);
-
-  if (allNamed) {
-    ctx.session.data.contactName = groups[0].name;
-    const summary = groups.map((g) => `${g.name}: ${g.numbers.length}`).join(", ");
-    await ctx.reply(`${total} nomor (${summary}).`);
-    await askLimit(ctx);
-    return;
-  }
-
-  ctx.session.step = 2;
-  await ctx.reply(`${total} nomor. Nama kontak?`, {
-    reply_markup: cancelKeyboard(),
-  });
-}
-
-async function finalizeVcf(ctx: MyContext, fileBaseName: string) {
-  const groups = ctx.session.data.groups as NumberGroup[] | undefined;
-  const contactName = ctx.session.data.contactName as string;
-  const maxPerFile = (ctx.session.data.maxPerFile as number) || 0;
-  if (!groups || groups.length === 0) {
-    resetSession(ctx);
-    return;
-  }
-  const contacts: { name: string; tel: string }[] = [];
-  for (const g of groups) {
-    const baseName = g.name || contactName || "Contact";
-    g.numbers.forEach((tel, i) => {
-      contacts.push({ name: `${baseName} ${i + 1}`, tel });
-    });
-  }
-  const base = safeFilename(fileBaseName || contactName || "contacts");
-
-  if (maxPerFile > 0 && contacts.length > maxPerFile) {
-    const chunks = splitVcfByCount(contacts, maxPerFile);
-    for (let i = 0; i < chunks.length; i++) {
-      await ctx.replyWithDocument(
-        new InputFile(
-          Buffer.from(buildVcf(chunks[i]), "utf-8"),
-          `${base}_${i + 1}.vcf`,
-        ),
-        { caption: `${i + 1}/${chunks.length} (${chunks[i].length})` },
-      );
-    }
-  } else {
-    await ctx.replyWithDocument(
-      new InputFile(Buffer.from(buildVcf(contacts), "utf-8"), `${base}.vcf`),
-      { caption: `${contacts.length} kontak` },
-    );
-  }
+  await sendVcfChunks(ctx, splitVcfByCount(contacts, n), baseName);
   resetSession(ctx);
 }
 
 async function handleDone(ctx: MyContext) {
   const mode = ctx.session.mode;
-  const buffers = ctx.session.buffers;
-  if (mode === "merge_vcf") {
-    if (buffers.length < 2) {
-      await ctx.reply("Minimal 2 file.");
-      return;
-    }
-    const all = buffers.flatMap((b) => parseVcf(b.content));
-    await ctx.replyWithDocument(
-      new InputFile(Buffer.from(buildVcf(all), "utf-8"), "merged.vcf"),
-      { caption: `${all.length} kontak` },
-    );
+  if (mode !== "merge_vcf" && mode !== "merge_txt") {
     resetSession(ctx);
     return;
   }
-  if (mode === "merge_txt") {
-    if (buffers.length < 2) {
-      await ctx.reply("Minimal 2 file.");
-      return;
-    }
+  const buffers = ctx.session.buffers;
+  if (buffers.length < 2) {
+    await ctx.reply("Minimal 2 file.");
+    return;
+  }
+  ctx.session.step = 2;
+  await ctx.reply("Nama file?", { reply_markup: cancelKeyboard() });
+}
+
+async function finalizeMerge(ctx: MyContext, fileBaseName: string) {
+  const mode = ctx.session.mode!;
+  const buffers = ctx.session.buffers;
+  const base = safeFilename(fileBaseName.trim() || "merged");
+  if (mode === "merge_vcf") {
+    const all = buffers.flatMap((b) => parseVcf(b.content));
+    await ctx.replyWithDocument(
+      new InputFile(Buffer.from(buildVcf(all), "utf-8"), `${base}.vcf`),
+      { caption: `${all.length} kontak` },
+    );
+  } else {
     const merged = buffers
       .map((b) => b.content.trim())
       .filter(Boolean)
       .join("\n");
     const total = merged.split(/\r?\n/).filter(Boolean).length;
     await ctx.replyWithDocument(
-      new InputFile(Buffer.from(merged, "utf-8"), "merged.txt"),
+      new InputFile(Buffer.from(merged, "utf-8"), `${base}.txt`),
       { caption: `${total} baris` },
     );
-    resetSession(ctx);
-    return;
   }
   resetSession(ctx);
 }
