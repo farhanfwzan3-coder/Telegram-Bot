@@ -61,24 +61,35 @@ async function showMenu(ctx: MyContext) {
   await ctx.reply(MENU_TEXT, { reply_markup: mainMenu() });
 }
 
+function resetSession(ctx: MyContext) {
+  ctx.session = initial();
+}
+
 export function setupBot(bot: Bot<MyContext>) {
   bot.use(session({ initial }));
 
   bot.command("start", (ctx) => showMenu(ctx));
   bot.command("menu", (ctx) => showMenu(ctx));
-  bot.command("cancel", (ctx) => showMenu(ctx));
+  bot.command("cancel", async (ctx) => {
+    resetSession(ctx);
+    await ctx.reply("Dibatalkan.");
+  });
   bot.command("help", (ctx) => ctx.reply("/menu — buka menu\n/cancel — batal"));
 
   bot.callbackQuery(/^m:(.+)$/, async (ctx) => {
     const action = ctx.match![1];
     await ctx.answerCallbackQuery();
 
-    if (action === "cancel") return showMenu(ctx);
+    if (action === "cancel") {
+      resetSession(ctx);
+      await ctx.reply("Dibatalkan.");
+      return;
+    }
     if (action === "done") return handleDone(ctx);
     if (action === "fname_same")
       return finalizeVcf(ctx, ctx.session.data.contactName as string);
     if (action === "fname_custom") {
-      ctx.session.step = 4;
+      ctx.session.step = 5;
       await ctx.reply("Nama file?", { reply_markup: cancelKeyboard() });
       return;
     }
@@ -91,7 +102,7 @@ export function setupBot(bot: Bot<MyContext>) {
 
   bot.on("message:document", async (ctx) => {
     if (!ctx.session.mode) {
-      await ctx.reply("Pilih menu dulu.", { reply_markup: mainMenu() });
+      await ctx.reply("Pilih menu dulu. /menu");
       return;
     }
     await handleDocument(ctx);
@@ -99,7 +110,7 @@ export function setupBot(bot: Bot<MyContext>) {
 
   bot.on("message:text", async (ctx) => {
     if (!ctx.session.mode) {
-      await ctx.reply("Pilih menu dulu.", { reply_markup: mainMenu() });
+      await ctx.reply("Pilih menu dulu. /menu");
       return;
     }
     await handleText(ctx);
@@ -155,7 +166,7 @@ async function handleDocument(ctx: MyContext) {
         new InputFile(Buffer.from(txt, "utf-8"), outName),
         { caption: `${contacts.length} nomor` },
       );
-      await showMenu(ctx);
+      resetSession(ctx);
       return;
     }
     case "split_vcf_files": {
@@ -234,7 +245,7 @@ async function handleText(ctx: MyContext) {
   const mode = ctx.session.mode!;
   const text = ctx.message!.text!;
 
-  if (ctx.session.step === 4) {
+  if (ctx.session.step === 5) {
     await finalizeVcf(
       ctx,
       text.trim() || (ctx.session.data.contactName as string),
@@ -244,11 +255,15 @@ async function handleText(ctx: MyContext) {
 
   switch (mode) {
     case "txt_to_vcf": {
-      if (ctx.session.step !== 2) {
-        await ctx.reply("Kirim file .txt dulu.");
+      if (ctx.session.step === 2) {
+        await applyContactName(ctx, text);
         return;
       }
-      await applyContactName(ctx, text);
+      if (ctx.session.step === 3) {
+        await applyLimit(ctx, text);
+        return;
+      }
+      await ctx.reply("Kirim file .txt dulu.");
       return;
     }
 
@@ -259,6 +274,10 @@ async function handleText(ctx: MyContext) {
       }
       if (ctx.session.step === 2) {
         await applyContactName(ctx, text);
+        return;
+      }
+      if (ctx.session.step === 3) {
+        await applyLimit(ctx, text);
         return;
       }
       return;
@@ -274,7 +293,7 @@ async function handleText(ctx: MyContext) {
         new InputFile(Buffer.from(numbers.join("\n"), "utf-8"), "numbers.txt"),
         { caption: `${numbers.length} nomor` },
       );
-      await showMenu(ctx);
+      resetSession(ctx);
       return;
     }
 
@@ -307,7 +326,7 @@ async function handleText(ctx: MyContext) {
           { caption: `${i + 1}/${chunks.length} (${chunks[i].length})` },
         );
       }
-      await showMenu(ctx);
+      resetSession(ctx);
       return;
     }
 
@@ -336,7 +355,7 @@ async function handleText(ctx: MyContext) {
           { caption: `${i + 1}/${chunks.length} (${chunks[i].length})` },
         );
       }
-      await showMenu(ctx);
+      resetSession(ctx);
       return;
     }
 
@@ -359,7 +378,24 @@ async function applyContactName(ctx: MyContext, text: string) {
       numbers: g.numbers,
     }));
   }
+  await askLimit(ctx);
+}
+
+async function askLimit(ctx: MyContext) {
   ctx.session.step = 3;
+  await ctx.reply("Max kontak per file? (kirim 0 = tanpa batas)", {
+    reply_markup: cancelKeyboard(),
+  });
+}
+
+async function applyLimit(ctx: MyContext, text: string) {
+  const n = parseInt(text.trim(), 10);
+  if (!Number.isFinite(n) || n < 0) {
+    await ctx.reply("Angka tidak valid.");
+    return;
+  }
+  ctx.session.data.maxPerFile = n;
+  ctx.session.step = 4;
   await ctx.reply("Nama file?", { reply_markup: filenameChoiceKeyboard() });
 }
 
@@ -375,11 +411,9 @@ async function processVcfInput(ctx: MyContext, content: string) {
 
   if (allNamed) {
     ctx.session.data.contactName = groups[0].name;
-    ctx.session.step = 3;
     const summary = groups.map((g) => `${g.name}: ${g.numbers.length}`).join(", ");
-    await ctx.reply(`${total} nomor (${summary}).\nNama file?`, {
-      reply_markup: filenameChoiceKeyboard(),
-    });
+    await ctx.reply(`${total} nomor (${summary}).`);
+    await askLimit(ctx);
     return;
   }
 
@@ -392,8 +426,9 @@ async function processVcfInput(ctx: MyContext, content: string) {
 async function finalizeVcf(ctx: MyContext, fileBaseName: string) {
   const groups = ctx.session.data.groups as NumberGroup[] | undefined;
   const contactName = ctx.session.data.contactName as string;
+  const maxPerFile = (ctx.session.data.maxPerFile as number) || 0;
   if (!groups || groups.length === 0) {
-    await showMenu(ctx);
+    resetSession(ctx);
     return;
   }
   const contacts: { name: string; tel: string }[] = [];
@@ -403,14 +438,26 @@ async function finalizeVcf(ctx: MyContext, fileBaseName: string) {
       contacts.push({ name: `${baseName} ${i + 1}`, tel });
     });
   }
-  const vcf = buildVcf(contacts);
-  const outName =
-    safeFilename(fileBaseName || contactName || "contacts") + ".vcf";
-  await ctx.replyWithDocument(
-    new InputFile(Buffer.from(vcf, "utf-8"), outName),
-    { caption: `${contacts.length} kontak` },
-  );
-  await showMenu(ctx);
+  const base = safeFilename(fileBaseName || contactName || "contacts");
+
+  if (maxPerFile > 0 && contacts.length > maxPerFile) {
+    const chunks = splitVcfByCount(contacts, maxPerFile);
+    for (let i = 0; i < chunks.length; i++) {
+      await ctx.replyWithDocument(
+        new InputFile(
+          Buffer.from(buildVcf(chunks[i]), "utf-8"),
+          `${base}_${i + 1}.vcf`,
+        ),
+        { caption: `${i + 1}/${chunks.length} (${chunks[i].length})` },
+      );
+    }
+  } else {
+    await ctx.replyWithDocument(
+      new InputFile(Buffer.from(buildVcf(contacts), "utf-8"), `${base}.vcf`),
+      { caption: `${contacts.length} kontak` },
+    );
+  }
+  resetSession(ctx);
 }
 
 async function handleDone(ctx: MyContext) {
@@ -426,7 +473,7 @@ async function handleDone(ctx: MyContext) {
       new InputFile(Buffer.from(buildVcf(all), "utf-8"), "merged.vcf"),
       { caption: `${all.length} kontak` },
     );
-    await showMenu(ctx);
+    resetSession(ctx);
     return;
   }
   if (mode === "merge_txt") {
@@ -443,8 +490,8 @@ async function handleDone(ctx: MyContext) {
       new InputFile(Buffer.from(merged, "utf-8"), "merged.txt"),
       { caption: `${total} baris` },
     );
-    await showMenu(ctx);
+    resetSession(ctx);
     return;
   }
-  await showMenu(ctx);
+  resetSession(ctx);
 }
