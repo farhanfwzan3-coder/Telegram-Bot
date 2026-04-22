@@ -17,6 +17,17 @@ import {
   splitCountKeyboard,
   yesNoSplitKeyboard,
 } from "./menu.js";
+import { getAllStats, getTotals, recordOp } from "./stats.js";
+
+const ADMIN_USERNAME = "babewX";
+
+function isAdmin(ctx: MyContext): boolean {
+  return (ctx.from?.username || "").toLowerCase() === ADMIN_USERNAME.toLowerCase();
+}
+
+async function track(ctx: MyContext, op: string) {
+  await recordOp(ctx.from, op);
+}
 
 type Mode =
   | "txt_to_vcf"
@@ -80,6 +91,13 @@ export function setupBot(bot: Bot<MyContext>) {
     await ctx.reply("Dibatalkan.");
   });
   bot.command("help", (ctx) => ctx.reply("/menu — buka menu\n/cancel — batal"));
+  bot.command("admin", async (ctx) => {
+    if (!isAdmin(ctx)) {
+      await ctx.reply("Akses ditolak.");
+      return;
+    }
+    await sendAdminStats(ctx);
+  });
 
   bot.callbackQuery(/^m:(.+)$/, async (ctx) => {
     const action = ctx.match![1];
@@ -319,6 +337,7 @@ async function handleText(ctx: MyContext) {
       }[];
       const baseName = (ctx.session.data.sourceName as string) || "split";
       await sendVcfChunks(ctx, splitIntoNFiles(contacts, n), baseName);
+      await track(ctx, "split_vcf_files");
       resetSession(ctx);
       return;
     }
@@ -362,6 +381,7 @@ async function handleText(ctx: MyContext) {
           { caption: `${i + 1}/${chunks.length} (${chunks[i].length})` },
         );
       }
+      await track(ctx, "split_txt");
       resetSession(ctx);
       return;
     }
@@ -464,6 +484,7 @@ async function finalizeVcf(ctx: MyContext, perFile: number) {
       { caption: `${contacts.length} kontak` },
     );
   }
+  await track(ctx, ctx.session.mode || "vcf");
   resetSession(ctx);
 }
 
@@ -487,6 +508,7 @@ async function finalizeTxt(ctx: MyContext, fileBaseName: string) {
     new InputFile(Buffer.from(numbers.join("\n"), "utf-8"), `${base}.txt`),
     { caption: `${numbers.length} nomor` },
   );
+  await track(ctx, ctx.session.mode || "txt");
   resetSession(ctx);
 }
 
@@ -524,7 +546,31 @@ async function runSplitForMode(ctx: MyContext, n: number) {
   }
   const baseName = (ctx.session.data.sourceName as string) || "split";
   await sendVcfChunks(ctx, splitVcfByCount(contacts, n), baseName);
+  await track(ctx, "split_vcf_contacts");
   resetSession(ctx);
+}
+
+async function sendAdminStats(ctx: MyContext) {
+  const totals = await getTotals();
+  const stats = await getAllStats();
+  const opsBreakdown = Object.entries(totals.perOp)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\n");
+  const top = stats
+    .slice(0, 20)
+    .map((s, i) => {
+      const tag = s.username ? `@${s.username}` : s.firstName || `id${s.id}`;
+      return `${i + 1}. ${tag} — ${s.total}`;
+    })
+    .join("\n");
+  const msg =
+    `Admin\n` +
+    `Pengguna: ${totals.users}\n` +
+    `Total operasi: ${totals.ops}\n\n` +
+    `Per fitur:\n${opsBreakdown || "-"}\n\n` +
+    `Top user:\n${top || "-"}`;
+  await ctx.reply(msg);
 }
 
 async function handleDone(ctx: MyContext) {
@@ -563,5 +609,6 @@ async function finalizeMerge(ctx: MyContext, fileBaseName: string) {
       { caption: `${total} baris` },
     );
   }
+  await track(ctx, mode);
   resetSession(ctx);
 }
