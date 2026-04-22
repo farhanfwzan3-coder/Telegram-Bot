@@ -2,6 +2,8 @@ import { Bot, Context, InputFile, session, SessionFlavor } from "grammy";
 import {
   buildVcf,
   extractNumbers,
+  NumberGroup,
+  parseGroupedNumbers,
   parseVcf,
   safeFilename,
   splitIntoNFiles,
@@ -200,18 +202,8 @@ async function handleDocument(ctx: MyContext) {
 
   switch (mode) {
     case "txt_to_vcf": {
-      const numbers = extractNumbers(content);
-      if (numbers.length === 0) {
-        await ctx.reply("Tidak ada nomor valid ditemukan di file.");
-        return;
-      }
-      ctx.session.data.numbers = numbers;
       ctx.session.data.sourceName = fname.replace(/\.[^.]+$/, "");
-      ctx.session.step = 2;
-      await ctx.reply(
-        `✅ Ditemukan *${numbers.length}* nomor.\n\n👤 Masukan *nama kontak* (contoh: \`Admin\`).\nKontak akan dinamai *Admin 1*, *Admin 2*, dst.`,
-        { parse_mode: "Markdown", reply_markup: cancelKeyboard() },
-      );
+      await processVcfInput(ctx, content);
       return;
     }
     case "vcf_to_txt": {
@@ -328,6 +320,13 @@ async function handleText(ctx: MyContext) {
       }
       const contactName = text.trim() || "Contact";
       ctx.session.data.contactName = contactName;
+      const groups = ctx.session.data.groups as NumberGroup[] | undefined;
+      if (groups) {
+        ctx.session.data.groups = groups.map((g) => ({
+          name: contactName,
+          numbers: g.numbers,
+        }));
+      }
       ctx.session.step = 3;
       await ctx.reply(
         `📁 Masukan *nama file*.\n\nNama kontak: *${contactName}*`,
@@ -341,22 +340,19 @@ async function handleText(ctx: MyContext) {
 
     case "text_to_vcf": {
       if (ctx.session.step === 1) {
-        const numbers = extractNumbers(text);
-        if (numbers.length === 0) {
-          await ctx.reply("Tidak ada nomor valid. Coba lagi.");
-          return;
-        }
-        ctx.session.data.numbers = numbers;
-        ctx.session.step = 2;
-        await ctx.reply(
-          `✅ Ditemukan *${numbers.length}* nomor.\n\n👤 Masukan *nama kontak* (contoh: \`Admin\`).`,
-          { parse_mode: "Markdown", reply_markup: cancelKeyboard() },
-        );
+        await processVcfInput(ctx, text);
         return;
       }
       if (ctx.session.step === 2) {
         const contactName = text.trim() || "Contact";
         ctx.session.data.contactName = contactName;
+        const groups = ctx.session.data.groups as NumberGroup[] | undefined;
+        if (groups) {
+          ctx.session.data.groups = groups.map((g) => ({
+            name: contactName,
+            numbers: g.numbers,
+          }));
+        }
         ctx.session.step = 3;
         await ctx.reply(
           `📁 Masukan *nama file*.\n\nNama kontak: *${contactName}*`,
@@ -492,23 +488,62 @@ async function handleText(ctx: MyContext) {
   }
 }
 
+async function processVcfInput(ctx: MyContext, content: string) {
+  const groups = parseGroupedNumbers(content);
+  const totalNumbers = groups.reduce((s, g) => s + g.numbers.length, 0);
+  if (totalNumbers === 0) {
+    await ctx.reply("Tidak ada nomor valid ditemukan.");
+    return;
+  }
+  ctx.session.data.groups = groups;
+
+  const namedGroups = groups.filter((g) => g.name);
+  if (namedGroups.length > 0 && namedGroups.length === groups.length) {
+    // Use names from input directly, skip the "nama kontak" step
+    const summary = groups
+      .map((g) => `• *${g.name}* — ${g.numbers.length} nomor`)
+      .join("\n");
+    ctx.session.data.contactName = groups[0].name;
+    ctx.session.step = 3;
+    await ctx.reply(
+      `✅ Terdeteksi *${groups.length}* grup, total *${totalNumbers}* nomor:\n${summary}\n\n📁 Masukan *nama file*:`,
+      { parse_mode: "Markdown", reply_markup: filenameChoiceKeyboard() },
+    );
+    return;
+  }
+
+  // No name labels in input → ask for a single contact name
+  ctx.session.step = 2;
+  await ctx.reply(
+    `✅ Ditemukan *${totalNumbers}* nomor.\n\n👤 Masukan *nama kontak* (contoh: \`Admin\`).\nKontak akan dinamai *Admin 1*, *Admin 2*, dst.`,
+    { parse_mode: "Markdown", reply_markup: cancelKeyboard() },
+  );
+}
+
 async function finalizeVcf(ctx: MyContext, fileBaseName: string) {
-  const numbers = ctx.session.data.numbers as string[];
+  const groups = ctx.session.data.groups as NumberGroup[] | undefined;
   const contactName = ctx.session.data.contactName as string;
-  if (!numbers || !contactName) {
+  if (!groups || groups.length === 0) {
     await showMenu(ctx, "Sesi sudah berakhir.\n\n");
     return;
   }
-  const contacts = numbers.map((tel, i) => ({
-    name: `${contactName} ${i + 1}`,
-    tel,
-  }));
+  const contacts: { name: string; tel: string }[] = [];
+  for (const g of groups) {
+    const baseName = g.name || contactName || "Contact";
+    g.numbers.forEach((tel, i) => {
+      contacts.push({ name: `${baseName} ${i + 1}`, tel });
+    });
+  }
   const vcf = buildVcf(contacts);
-  const outName = safeFilename(fileBaseName || contactName) + ".vcf";
+  const outName = safeFilename(fileBaseName || contactName || "contacts") + ".vcf";
+  const groupSummary =
+    groups.length > 1
+      ? "\n" + groups.map((g) => `• ${g.name || contactName}: ${g.numbers.length}`).join("\n")
+      : "";
   await ctx.replyWithDocument(
     new InputFile(Buffer.from(vcf, "utf-8"), outName),
     {
-      caption: `✅ Dibuat *${contacts.length}* kontak.\nNama kontak: *${contactName}*\nFile: \`${outName}\``,
+      caption: `✅ Dibuat *${contacts.length}* kontak.\nFile: \`${outName}\`${groupSummary}`,
       parse_mode: "Markdown",
     },
   );

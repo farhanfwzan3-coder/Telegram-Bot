@@ -71,3 +71,37 @@ export function splitIntoNFiles<T>(items: T[], n: number): T[][] {
 export function safeFilename(name: string): string {
   return name.replace(/[^\w.\-]+/g, "_").slice(0, 60) || "file";
 }
+
+export type NumberGroup = { name: string; numbers: string[] };
+
+function isPhoneLine(line: string): boolean {
+  if (!line) return false;
+  if (!/^[\d+\s\-().]+$/.test(line)) return false;
+  const digits = line.replace(/[^\d]/g, "");
+  return digits.length >= 7 && digits.length <= 15;
+}
+
+export function parseGroupedNumbers(text: string): NumberGroup[] {
+  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  const groups: NumberGroup[] = [];
+  let current: NumberGroup | null = null;
+
+  for (const line of lines) {
+    if (!line) {
+      current = null;
+      continue;
+    }
+    if (isPhoneLine(line)) {
+      const digits = line.replace(/[^\d]/g, "");
+      if (!current) {
+        current = { name: "", numbers: [] };
+        groups.push(current);
+      }
+      current.numbers.push("+" + digits);
+    } else {
+      current = { name: line, numbers: [] };
+      groups.push(current);
+    }
+  }
+  return groups.filter((g) => g.numbers.length > 0);
+}
