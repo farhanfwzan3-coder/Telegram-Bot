@@ -1,4 +1,14 @@
-import { Bot } from "grammy";
+import { Bot, Context, SessionFlavor } from "grammy";
+import { setupBot } from "./bot/handlers.js";
+
+interface SessionData {
+  mode: string | null;
+  step: number;
+  data: Record<string, unknown>;
+  buffers: { name: string; content: string }[];
+}
+
+type MyContext = Context & SessionFlavor<SessionData>;
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 if (!token) {
@@ -6,25 +16,17 @@ if (!token) {
   process.exit(1);
 }
 
-const bot = new Bot(token);
+const bot = new Bot<MyContext>(token);
 
-bot.command("start", (ctx) =>
-  ctx.reply("Hello! I'm a simple echo bot. Send me any message and I'll repeat it back."),
-);
-
-bot.command("help", (ctx) =>
-  ctx.reply("Commands:\n/start - greet\n/help - show help\n/ping - test\n\nOr send any text and I'll echo it."),
-);
-
-bot.command("ping", (ctx) => ctx.reply("pong"));
-
-bot.on("message:text", (ctx) => ctx.reply(ctx.message.text));
-
-bot.catch((err) => {
-  console.error("Bot error:", err);
-});
+setupBot(bot as never);
 
 async function main() {
+  await bot.api.setMyCommands([
+    { command: "start", description: "Mulai / buka menu" },
+    { command: "menu", description: "Tampilkan menu fitur" },
+    { command: "cancel", description: "Batalkan operasi" },
+    { command: "help", description: "Bantuan" },
+  ]);
   const me = await bot.api.getMe();
   console.log(`Bot @${me.username} started`);
   await bot.start();
