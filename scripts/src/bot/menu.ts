@@ -16,7 +16,10 @@ export function mainMenu(): InlineKeyboard {
     .text("Pecah TXT", "m:split_txt")
     .row()
     .text("Gabung VCF", "m:merge_vcf")
-    .text("Gabung TXT", "m:merge_txt");
+    .text("Gabung TXT", "m:merge_txt")
+    .row()
+    .text("List GC", "m:list_gc")
+    .text("Rekap GC (AI)", "m:rekap_gc");
 }
 
 export function cancelKeyboard(): InlineKeyboard {

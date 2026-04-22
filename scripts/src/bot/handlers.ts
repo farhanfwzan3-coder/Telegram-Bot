@@ -38,7 +38,9 @@ type Mode =
   | "split_vcf_contacts"
   | "split_txt"
   | "merge_vcf"
-  | "merge_txt";
+  | "merge_txt"
+  | "list_gc"
+  | "rekap_gc";
 
 // Steps:
 // 1 = await initial input (file/text)
@@ -146,6 +148,14 @@ export function setupBot(bot: Bot<MyContext>) {
     await handleDocument(ctx);
   });
 
+  bot.on("message:photo", async (ctx) => {
+    if (ctx.session.mode !== "rekap_gc") {
+      await ctx.reply("Pilih 'Rekap GC (AI)' di /menu untuk kirim foto.");
+      return;
+    }
+    await handleRekapPhoto(ctx);
+  });
+
   bot.on("message:text", async (ctx) => {
     if (!ctx.session.mode) {
       await ctx.reply("Pilih menu dulu. /menu");
@@ -168,11 +178,13 @@ async function promptForMode(ctx: MyContext) {
     split_txt: "Kirim file .txt",
     merge_vcf: "Kirim file .vcf (≥2), lalu Selesai",
     merge_txt: "Kirim file .txt (≥2), lalu Selesai",
+    list_gc: "Kirim daftar nama grup (1 per baris).",
+    rekap_gc: "Kirim foto info grup (bisa banyak), lalu Selesai.",
   };
   const mode = ctx.session.mode!;
-  const isMerge = mode === "merge_vcf" || mode === "merge_txt";
+  const useDone = mode === "merge_vcf" || mode === "merge_txt" || mode === "rekap_gc";
   await ctx.reply(prompts[mode], {
-    reply_markup: isMerge ? doneKeyboard() : cancelKeyboard(),
+    reply_markup: useDone ? doneKeyboard() : cancelKeyboard(),
   });
 }
 
@@ -397,6 +409,29 @@ async function handleText(ctx: MyContext) {
       });
       return;
     }
+
+    case "list_gc": {
+      const names = text
+        .split(/\r?\n|,/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (names.length === 0) {
+        await ctx.reply("Tidak ada nama.");
+        return;
+      }
+      const list = names.map((n, i) => `${i + 1}. ${n}`).join("\n");
+      await ctx.reply(`${names.length} grup\n\n${list}`);
+      await track(ctx, "list_gc");
+      resetSession(ctx);
+      return;
+    }
+
+    case "rekap_gc": {
+      await ctx.reply("Kirim foto, lalu tekan Selesai.", {
+        reply_markup: doneKeyboard(),
+      });
+      return;
+    }
   }
 }
 
@@ -575,17 +610,64 @@ async function sendAdminStats(ctx: MyContext) {
 
 async function handleDone(ctx: MyContext) {
   const mode = ctx.session.mode;
-  if (mode !== "merge_vcf" && mode !== "merge_txt") {
-    resetSession(ctx);
+  if (mode === "merge_vcf" || mode === "merge_txt") {
+    if (ctx.session.buffers.length < 2) {
+      await ctx.reply("Minimal 2 file.");
+      return;
+    }
+    ctx.session.step = 2;
+    await ctx.reply("Nama file?", { reply_markup: cancelKeyboard() });
     return;
   }
-  const buffers = ctx.session.buffers;
-  if (buffers.length < 2) {
-    await ctx.reply("Minimal 2 file.");
+  if (mode === "rekap_gc") {
+    await finalizeRekap(ctx);
     return;
   }
-  ctx.session.step = 2;
-  await ctx.reply("Nama file?", { reply_markup: cancelKeyboard() });
+  resetSession(ctx);
+}
+
+async function handleRekapPhoto(ctx: MyContext) {
+  const photos = ctx.message?.photo;
+  if (!photos || photos.length === 0) return;
+  const largest = photos[photos.length - 1];
+  const file = await ctx.api.getFile(largest.file_id);
+  const token = process.env.TELEGRAM_BOT_TOKEN!;
+  const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    await ctx.reply("Gagal unduh foto.");
+    return;
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  let count = 0;
+  try {
+    const { countMembersInImage } = await import("./ai.js");
+    count = await countMembersInImage(buf, "image/jpeg");
+  } catch (err) {
+    console.error("AI error:", err);
+    await ctx.reply("AI error. Coba lagi.");
+    return;
+  }
+  const list = (ctx.session.data.counts as number[] | undefined) || [];
+  list.push(count);
+  ctx.session.data.counts = list;
+  const total = list.reduce((a, b) => a + b, 0);
+  await ctx.reply(`Foto ${list.length}: ${count} anggota. Total sementara: ${total}`, {
+    reply_markup: doneKeyboard(),
+  });
+}
+
+async function finalizeRekap(ctx: MyContext) {
+  const list = (ctx.session.data.counts as number[] | undefined) || [];
+  if (list.length === 0) {
+    await ctx.reply("Belum ada foto.");
+    return;
+  }
+  const total = list.reduce((a, b) => a + b, 0);
+  const detail = list.map((n, i) => `Foto ${i + 1}: ${n}`).join("\n");
+  await ctx.reply(`${detail}\n\nTotal: ${total} anggota (${list.length} grup)`);
+  await track(ctx, "rekap_gc");
+  resetSession(ctx);
 }
 
 async function finalizeMerge(ctx: MyContext, fileBaseName: string) {

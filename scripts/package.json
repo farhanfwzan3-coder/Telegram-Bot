@@ -13,6 +13,7 @@
     "tsx": "catalog:"
   },
   "dependencies": {
+    "@google/genai": "^1.50.1",
     "grammy": "^1.42.0"
   }
 }
