@@ -15,6 +15,7 @@ import {
   filenameChoiceKeyboard,
   mainMenu,
   MENU_TEXT,
+  splitCountKeyboard,
 } from "./menu.js";
 
 type Mode =
@@ -91,6 +92,18 @@ export function setupBot(bot: Bot<MyContext>) {
     if (action === "fname_custom") {
       ctx.session.step = 5;
       await ctx.reply("Nama file?", { reply_markup: cancelKeyboard() });
+      return;
+    }
+    if (action === "split_50" || action === "split_100") {
+      const n = action === "split_50" ? 50 : 100;
+      await runSplitVcfContacts(ctx, n);
+      return;
+    }
+    if (action === "split_custom") {
+      ctx.session.step = 3;
+      await ctx.reply("Berapa kontak per file?", {
+        reply_markup: cancelKeyboard(),
+      });
       return;
     }
 
@@ -192,8 +205,8 @@ async function handleDocument(ctx: MyContext) {
       ctx.session.data.contacts = contacts;
       ctx.session.data.sourceName = fname.replace(/\.[^.]+$/, "");
       ctx.session.step = 2;
-      await ctx.reply(`${contacts.length} kontak. Berapa kontak per file?`, {
-        reply_markup: cancelKeyboard(),
+      await ctx.reply(`${contacts.length} kontak. Pilih:`, {
+        reply_markup: splitCountKeyboard(),
       });
       return;
     }
@@ -297,8 +310,7 @@ async function handleText(ctx: MyContext) {
       return;
     }
 
-    case "split_vcf_files":
-    case "split_vcf_contacts": {
+    case "split_vcf_files": {
       if (ctx.session.step !== 2) {
         await ctx.reply("Kirim file .vcf dulu.");
         return;
@@ -313,20 +325,23 @@ async function handleText(ctx: MyContext) {
         tel: string;
       }[];
       const baseName = (ctx.session.data.sourceName as string) || "split";
-      const chunks =
-        mode === "split_vcf_files"
-          ? splitIntoNFiles(contacts, n)
-          : splitVcfByCount(contacts, n);
-      for (let i = 0; i < chunks.length; i++) {
-        await ctx.replyWithDocument(
-          new InputFile(
-            Buffer.from(buildVcf(chunks[i]), "utf-8"),
-            `${safeFilename(baseName)}_${i + 1}.vcf`,
-          ),
-          { caption: `${i + 1}/${chunks.length} (${chunks[i].length})` },
-        );
-      }
+      const chunks = splitIntoNFiles(contacts, n);
+      await sendVcfChunks(ctx, chunks, baseName);
       resetSession(ctx);
+      return;
+    }
+
+    case "split_vcf_contacts": {
+      if (ctx.session.step !== 3) {
+        await ctx.reply("Pilih jumlah lewat tombol.");
+        return;
+      }
+      const n = parseInt(text.trim(), 10);
+      if (!Number.isFinite(n) || n < 1) {
+        await ctx.reply("Angka tidak valid.");
+        return;
+      }
+      await runSplitVcfContacts(ctx, n);
       return;
     }
 
@@ -366,6 +381,38 @@ async function handleText(ctx: MyContext) {
       });
       return;
   }
+}
+
+async function sendVcfChunks(
+  ctx: MyContext,
+  chunks: { name: string; tel: string }[][],
+  baseName: string,
+) {
+  const safe = safeFilename(baseName);
+  for (let i = 0; i < chunks.length; i++) {
+    await ctx.replyWithDocument(
+      new InputFile(
+        Buffer.from(buildVcf(chunks[i]), "utf-8"),
+        `${safe}_${i + 1}.vcf`,
+      ),
+      { caption: `${i + 1}/${chunks.length} (${chunks[i].length})` },
+    );
+  }
+}
+
+async function runSplitVcfContacts(ctx: MyContext, n: number) {
+  const contacts = ctx.session.data.contacts as
+    | { name: string; tel: string }[]
+    | undefined;
+  if (!contacts || contacts.length === 0) {
+    await ctx.reply("Sesi habis. /menu");
+    resetSession(ctx);
+    return;
+  }
+  const baseName = (ctx.session.data.sourceName as string) || "split";
+  const chunks = splitVcfByCount(contacts, n);
+  await sendVcfChunks(ctx, chunks, baseName);
+  resetSession(ctx);
 }
 
 async function applyContactName(ctx: MyContext, text: string) {

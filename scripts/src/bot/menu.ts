@@ -29,6 +29,15 @@ export function doneKeyboard(): InlineKeyboard {
     .text("Batal", "m:cancel");
 }
 
+export function splitCountKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("50", "m:split_50")
+    .text("100", "m:split_100")
+    .text("Custom", "m:split_custom")
+    .row()
+    .text("Batal", "m:cancel");
+}
+
 export function filenameChoiceKeyboard(): InlineKeyboard {
   return new InlineKeyboard()
     .text("Pakai nama kontak", "m:fname_same")
