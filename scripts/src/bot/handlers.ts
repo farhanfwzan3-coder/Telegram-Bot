@@ -10,6 +10,7 @@ import {
 import {
   cancelKeyboard,
   doneKeyboard,
+  filenameChoiceKeyboard,
   mainMenu,
   MENU_TEXT,
 } from "./menu.js";
@@ -67,14 +68,12 @@ export function setupBot(bot: Bot<MyContext>) {
   bot.command("start", async (ctx) => {
     await showMenu(ctx, "👋 Halo!\n\n");
   });
-
   bot.command("menu", async (ctx) => showMenu(ctx));
   bot.command("cancel", async (ctx) => showMenu(ctx, "Dibatalkan.\n\n"));
-
   bot.command("help", async (ctx) => {
     await ctx.reply(
       "Gunakan /menu untuk membuka daftar fitur.\n" +
-        "Gunakan /cancel untuk membatalkan operasi yang sedang berjalan.",
+        "Gunakan /cancel untuk membatalkan operasi.",
     );
   });
 
@@ -86,9 +85,19 @@ export function setupBot(bot: Bot<MyContext>) {
       await showMenu(ctx, "Dibatalkan.\n\n");
       return;
     }
-
     if (action === "done") {
       await handleDone(ctx);
+      return;
+    }
+    if (action === "fname_same") {
+      await finalizeVcf(ctx, ctx.session.data.contactName as string);
+      return;
+    }
+    if (action === "fname_custom") {
+      ctx.session.step = 4;
+      await ctx.reply("Ketik nama file (tanpa ekstensi):", {
+        reply_markup: cancelKeyboard(),
+      });
       return;
     }
 
@@ -99,31 +108,24 @@ export function setupBot(bot: Bot<MyContext>) {
   });
 
   bot.on("message:document", async (ctx) => {
-    const mode = ctx.session.mode;
-    if (!mode) {
-      await ctx.reply(
-        "Pilih fitur dulu lewat /menu sebelum mengirim file.",
-        { reply_markup: mainMenu() },
-      );
+    if (!ctx.session.mode) {
+      await ctx.reply("Pilih fitur dulu lewat /menu sebelum mengirim file.", {
+        reply_markup: mainMenu(),
+      });
       return;
     }
     await handleDocument(ctx);
   });
 
   bot.on("message:text", async (ctx) => {
-    const mode = ctx.session.mode;
-    if (!mode) {
-      await ctx.reply("Buka /menu untuk mulai.", {
-        reply_markup: mainMenu(),
-      });
+    if (!ctx.session.mode) {
+      await ctx.reply("Buka /menu untuk mulai.", { reply_markup: mainMenu() });
       return;
     }
     await handleText(ctx);
   });
 
-  bot.catch((err) => {
-    console.error("Bot error:", err);
-  });
+  bot.catch((err) => console.error("Bot error:", err));
 }
 
 async function promptForMode(ctx: MyContext) {
@@ -132,55 +134,55 @@ async function promptForMode(ctx: MyContext) {
   switch (mode) {
     case "txt_to_vcf":
       await ctx.reply(
-        "📄➡️📇 *TXT → VCF*\n\nKirim file `.txt` yang berisi nomor-nomor (satu per baris atau dipisah spasi).",
+        "📄➡️📇 *TXT → VCF*\n\nKirim file `.txt` yang berisi nomor-nomor.",
         { parse_mode: "Markdown", reply_markup: kb },
       );
       break;
     case "text_to_vcf":
       await ctx.reply(
-        "💬➡️📇 *Teks → VCF*\n\nKirim teks yang berisi nomor-nomor. Bisa dipisah spasi, koma, atau baris baru.",
+        "👤 *CV ADMIN*\n\nKirim teks berisi nomor-nomor (dipisah spasi/koma/baris baru).",
         { parse_mode: "Markdown", reply_markup: kb },
       );
       break;
     case "text_to_txt":
-      await ctx.reply(
-        "💬➡️📄 *Teks → TXT*\n\nKirim teks yang berisi nomor-nomor.",
-        { parse_mode: "Markdown", reply_markup: kb },
-      );
+      await ctx.reply("💬➡️📄 *Teks → TXT*\n\nKirim teks berisi nomor.", {
+        parse_mode: "Markdown",
+        reply_markup: kb,
+      });
       break;
     case "vcf_to_txt":
-      await ctx.reply(
-        "📇➡️📄 *VCF → TXT*\n\nKirim file `.vcf` untuk diekstrak nomor-nomornya.",
-        { parse_mode: "Markdown", reply_markup: kb },
-      );
+      await ctx.reply("📇➡️📄 *VCF → TXT*\n\nKirim file `.vcf`.", {
+        parse_mode: "Markdown",
+        reply_markup: kb,
+      });
       break;
     case "split_vcf_files":
       await ctx.reply(
-        "✂️ *Pecah VCF (jumlah file)*\n\nKirim file `.vcf` yang ingin dipecah menjadi N file.",
+        "✂️ *Pecah VCF (jumlah file)*\n\nKirim file `.vcf` yang ingin dipecah.",
         { parse_mode: "Markdown", reply_markup: kb },
       );
       break;
     case "split_vcf_contacts":
       await ctx.reply(
-        "✂️ *Pecah VCF (per jumlah kontak)*\n\nKirim file `.vcf` yang ingin dipecah berdasarkan jumlah kontak per file.",
+        "✂️ *Pecah VCF (per kontak)*\n\nKirim file `.vcf` yang ingin dipecah.",
         { parse_mode: "Markdown", reply_markup: kb },
       );
       break;
     case "split_txt":
       await ctx.reply(
-        "✂️ *Pecah TXT*\n\nKirim file `.txt` yang ingin dipecah berdasarkan jumlah baris per file.",
+        "✂️ *Pecah TXT*\n\nKirim file `.txt` yang ingin dipecah.",
         { parse_mode: "Markdown", reply_markup: kb },
       );
       break;
     case "merge_vcf":
       await ctx.reply(
-        "🔗 *Gabung VCF*\n\nKirim 2 file `.vcf` atau lebih satu per satu. Tekan ✅ Selesai jika sudah.",
+        "🔗 *Gabung VCF*\n\nKirim 2 file `.vcf` atau lebih satu per satu, lalu tekan ✅ Selesai.",
         { parse_mode: "Markdown", reply_markup: doneKeyboard() },
       );
       break;
     case "merge_txt":
       await ctx.reply(
-        "🔗 *Gabung TXT*\n\nKirim 2 file `.txt` atau lebih satu per satu. Tekan ✅ Selesai jika sudah.",
+        "🔗 *Gabung TXT*\n\nKirim 2 file `.txt` atau lebih satu per satu, lalu tekan ✅ Selesai.",
         { parse_mode: "Markdown", reply_markup: doneKeyboard() },
       );
       break;
@@ -204,10 +206,10 @@ async function handleDocument(ctx: MyContext) {
         return;
       }
       ctx.session.data.numbers = numbers;
-      ctx.session.data.baseName = fname.replace(/\.[^.]+$/, "");
+      ctx.session.data.sourceName = fname.replace(/\.[^.]+$/, "");
       ctx.session.step = 2;
       await ctx.reply(
-        `Ditemukan *${numbers.length}* nomor.\n\nKetik nama admin (contoh: \`Admin\`). Kontak akan dinamai *Admin 1*, *Admin 2*, dst.`,
+        `✅ Ditemukan *${numbers.length}* nomor.\n\n👤 Masukan *nama kontak* (contoh: \`Admin\`).\nKontak akan dinamai *Admin 1*, *Admin 2*, dst.`,
         { parse_mode: "Markdown", reply_markup: cancelKeyboard() },
       );
       return;
@@ -215,7 +217,7 @@ async function handleDocument(ctx: MyContext) {
     case "vcf_to_txt": {
       const contacts = parseVcf(content);
       if (contacts.length === 0) {
-        await ctx.reply("Tidak ada kontak ditemukan di file VCF.");
+        await ctx.reply("Tidak ada kontak di file VCF.");
         return;
       }
       const txt = contacts.map((c) => c.tel).join("\n");
@@ -233,14 +235,14 @@ async function handleDocument(ctx: MyContext) {
     case "split_vcf_files": {
       const contacts = parseVcf(content);
       if (contacts.length === 0) {
-        await ctx.reply("Tidak ada kontak ditemukan di file VCF.");
+        await ctx.reply("Tidak ada kontak di file VCF.");
         return;
       }
       ctx.session.data.contacts = contacts;
-      ctx.session.data.baseName = fname.replace(/\.[^.]+$/, "");
+      ctx.session.data.sourceName = fname.replace(/\.[^.]+$/, "");
       ctx.session.step = 2;
       await ctx.reply(
-        `Ditemukan *${contacts.length}* kontak.\n\nMau dipecah menjadi berapa file? (kirim angka)`,
+        `✅ Ditemukan *${contacts.length}* kontak.\n\nMau dipecah menjadi berapa file? (kirim angka)`,
         { parse_mode: "Markdown", reply_markup: cancelKeyboard() },
       );
       return;
@@ -248,14 +250,14 @@ async function handleDocument(ctx: MyContext) {
     case "split_vcf_contacts": {
       const contacts = parseVcf(content);
       if (contacts.length === 0) {
-        await ctx.reply("Tidak ada kontak ditemukan di file VCF.");
+        await ctx.reply("Tidak ada kontak di file VCF.");
         return;
       }
       ctx.session.data.contacts = contacts;
-      ctx.session.data.baseName = fname.replace(/\.[^.]+$/, "");
+      ctx.session.data.sourceName = fname.replace(/\.[^.]+$/, "");
       ctx.session.step = 2;
       await ctx.reply(
-        `Ditemukan *${contacts.length}* kontak.\n\nBerapa kontak per file? (kirim angka)`,
+        `✅ Ditemukan *${contacts.length}* kontak.\n\nBerapa kontak per file? (kirim angka)`,
         { parse_mode: "Markdown", reply_markup: cancelKeyboard() },
       );
       return;
@@ -270,42 +272,40 @@ async function handleDocument(ctx: MyContext) {
         return;
       }
       ctx.session.data.lines = lines;
-      ctx.session.data.baseName = fname.replace(/\.[^.]+$/, "");
+      ctx.session.data.sourceName = fname.replace(/\.[^.]+$/, "");
       ctx.session.step = 2;
       await ctx.reply(
-        `Ditemukan *${lines.length}* baris.\n\nBerapa baris per file? (kirim angka)`,
+        `✅ Ditemukan *${lines.length}* baris.\n\nBerapa baris per file? (kirim angka)`,
         { parse_mode: "Markdown", reply_markup: cancelKeyboard() },
       );
       return;
     }
     case "merge_vcf": {
       if (!fname.toLowerCase().endsWith(".vcf")) {
-        await ctx.reply("File harus berekstensi `.vcf`.");
+        await ctx.reply("File harus `.vcf`.");
         return;
       }
       ctx.session.buffers.push({ name: fname, content });
       await ctx.reply(
-        `📥 File diterima (${ctx.session.buffers.length} file). Kirim file lain atau tekan ✅ Selesai.`,
+        `📥 Diterima (${ctx.session.buffers.length} file). Kirim lagi atau tekan ✅ Selesai.`,
         { reply_markup: doneKeyboard() },
       );
       return;
     }
     case "merge_txt": {
       if (!fname.toLowerCase().endsWith(".txt")) {
-        await ctx.reply("File harus berekstensi `.txt`.");
+        await ctx.reply("File harus `.txt`.");
         return;
       }
       ctx.session.buffers.push({ name: fname, content });
       await ctx.reply(
-        `📥 File diterima (${ctx.session.buffers.length} file). Kirim file lain atau tekan ✅ Selesai.`,
+        `📥 Diterima (${ctx.session.buffers.length} file). Kirim lagi atau tekan ✅ Selesai.`,
         { reply_markup: doneKeyboard() },
       );
       return;
     }
     default:
-      await ctx.reply(
-        "Mode ini menerima teks, bukan file. Ketik nomor-nomornya.",
-      );
+      await ctx.reply("Mode ini menerima teks, bukan file.");
   }
 }
 
@@ -313,7 +313,32 @@ async function handleText(ctx: MyContext) {
   const mode = ctx.session.mode!;
   const text = ctx.message!.text!;
 
+  // Handle the shared "ask file name (custom)" step for VCF outputs
+  if (ctx.session.step === 4) {
+    const customName = text.trim() || (ctx.session.data.contactName as string);
+    await finalizeVcf(ctx, customName);
+    return;
+  }
+
   switch (mode) {
+    case "txt_to_vcf": {
+      if (ctx.session.step !== 2) {
+        await ctx.reply("Kirim file `.txt` terlebih dahulu.");
+        return;
+      }
+      const contactName = text.trim() || "Contact";
+      ctx.session.data.contactName = contactName;
+      ctx.session.step = 3;
+      await ctx.reply(
+        `📁 Masukan *nama file*.\n\nNama kontak: *${contactName}*`,
+        {
+          parse_mode: "Markdown",
+          reply_markup: filenameChoiceKeyboard(),
+        },
+      );
+      return;
+    }
+
     case "text_to_vcf": {
       if (ctx.session.step === 1) {
         const numbers = extractNumbers(text);
@@ -324,55 +349,24 @@ async function handleText(ctx: MyContext) {
         ctx.session.data.numbers = numbers;
         ctx.session.step = 2;
         await ctx.reply(
-          `Ditemukan *${numbers.length}* nomor.\n\nKetik nama admin (contoh: \`Admin\`). Kontak akan dinamai *Admin 1*, *Admin 2*, dst.`,
+          `✅ Ditemukan *${numbers.length}* nomor.\n\n👤 Masukan *nama kontak* (contoh: \`Admin\`).`,
           { parse_mode: "Markdown", reply_markup: cancelKeyboard() },
         );
         return;
       }
       if (ctx.session.step === 2) {
-        const adminName = text.trim() || "Contact";
-        const numbers = ctx.session.data.numbers as string[];
-        const contacts = numbers.map((tel, i) => ({
-          name: `${adminName} ${i + 1}`,
-          tel,
-        }));
-        const vcf = buildVcf(contacts);
-        const outName = safeFilename(adminName) + ".vcf";
-        await ctx.replyWithDocument(
-          new InputFile(Buffer.from(vcf, "utf-8"), outName),
+        const contactName = text.trim() || "Contact";
+        ctx.session.data.contactName = contactName;
+        ctx.session.step = 3;
+        await ctx.reply(
+          `📁 Masukan *nama file*.\n\nNama kontak: *${contactName}*`,
           {
-            caption: `✅ Dibuat *${contacts.length}* kontak.`,
             parse_mode: "Markdown",
+            reply_markup: filenameChoiceKeyboard(),
           },
         );
-        await showMenu(ctx);
         return;
       }
-      return;
-    }
-
-    case "txt_to_vcf": {
-      if (ctx.session.step !== 2) {
-        await ctx.reply("Kirim file `.txt` terlebih dahulu.");
-        return;
-      }
-      const adminName = text.trim() || "Contact";
-      const numbers = ctx.session.data.numbers as string[];
-      const baseName = (ctx.session.data.baseName as string) || adminName;
-      const contacts = numbers.map((tel, i) => ({
-        name: `${adminName} ${i + 1}`,
-        tel,
-      }));
-      const vcf = buildVcf(contacts);
-      const outName = safeFilename(baseName) + ".vcf";
-      await ctx.replyWithDocument(
-        new InputFile(Buffer.from(vcf, "utf-8"), outName),
-        {
-          caption: `✅ Dibuat *${contacts.length}* kontak.`,
-          parse_mode: "Markdown",
-        },
-      );
-      await showMenu(ctx);
       return;
     }
 
@@ -408,15 +402,17 @@ async function handleText(ctx: MyContext) {
         name: string;
         tel: string;
       }[];
-      const baseName =
-        (ctx.session.data.baseName as string) || "split";
+      const baseName = (ctx.session.data.sourceName as string) || "split";
       const chunks = splitIntoNFiles(contacts, n);
       for (let i = 0; i < chunks.length; i++) {
-        const vcf = buildVcf(chunks[i]);
-        const name = `${safeFilename(baseName)}_${i + 1}.vcf`;
         await ctx.replyWithDocument(
-          new InputFile(Buffer.from(vcf, "utf-8"), name),
-          { caption: `Bagian ${i + 1}/${chunks.length} (${chunks[i].length} kontak)` },
+          new InputFile(
+            Buffer.from(buildVcf(chunks[i]), "utf-8"),
+            `${safeFilename(baseName)}_${i + 1}.vcf`,
+          ),
+          {
+            caption: `Bagian ${i + 1}/${chunks.length} (${chunks[i].length} kontak)`,
+          },
         );
       }
       await showMenu(ctx, `✅ Dipecah menjadi ${chunks.length} file.\n\n`);
@@ -437,15 +433,17 @@ async function handleText(ctx: MyContext) {
         name: string;
         tel: string;
       }[];
-      const baseName =
-        (ctx.session.data.baseName as string) || "split";
+      const baseName = (ctx.session.data.sourceName as string) || "split";
       const chunks = splitVcfByCount(contacts, per);
       for (let i = 0; i < chunks.length; i++) {
-        const vcf = buildVcf(chunks[i]);
-        const name = `${safeFilename(baseName)}_${i + 1}.vcf`;
         await ctx.replyWithDocument(
-          new InputFile(Buffer.from(vcf, "utf-8"), name),
-          { caption: `Bagian ${i + 1}/${chunks.length} (${chunks[i].length} kontak)` },
+          new InputFile(
+            Buffer.from(buildVcf(chunks[i]), "utf-8"),
+            `${safeFilename(baseName)}_${i + 1}.vcf`,
+          ),
+          {
+            caption: `Bagian ${i + 1}/${chunks.length} (${chunks[i].length} kontak)`,
+          },
         );
       }
       await showMenu(ctx, `✅ Dipecah menjadi ${chunks.length} file.\n\n`);
@@ -463,17 +461,20 @@ async function handleText(ctx: MyContext) {
         return;
       }
       const lines = ctx.session.data.lines as string[];
-      const baseName =
-        (ctx.session.data.baseName as string) || "split";
+      const baseName = (ctx.session.data.sourceName as string) || "split";
       const chunks: string[][] = [];
       for (let i = 0; i < lines.length; i += per) {
         chunks.push(lines.slice(i, i + per));
       }
       for (let i = 0; i < chunks.length; i++) {
-        const name = `${safeFilename(baseName)}_${i + 1}.txt`;
         await ctx.replyWithDocument(
-          new InputFile(Buffer.from(chunks[i].join("\n"), "utf-8"), name),
-          { caption: `Bagian ${i + 1}/${chunks.length} (${chunks[i].length} baris)` },
+          new InputFile(
+            Buffer.from(chunks[i].join("\n"), "utf-8"),
+            `${safeFilename(baseName)}_${i + 1}.txt`,
+          ),
+          {
+            caption: `Bagian ${i + 1}/${chunks.length} (${chunks[i].length} baris)`,
+          },
         );
       }
       await showMenu(ctx, `✅ Dipecah menjadi ${chunks.length} file.\n\n`);
@@ -483,12 +484,35 @@ async function handleText(ctx: MyContext) {
     case "merge_vcf":
     case "merge_txt": {
       await ctx.reply(
-        "Mode gabung menerima file, bukan teks. Kirim file atau tekan ✅ Selesai.",
+        "Mode gabung menerima file. Kirim file atau tekan ✅ Selesai.",
         { reply_markup: doneKeyboard() },
       );
       return;
     }
   }
+}
+
+async function finalizeVcf(ctx: MyContext, fileBaseName: string) {
+  const numbers = ctx.session.data.numbers as string[];
+  const contactName = ctx.session.data.contactName as string;
+  if (!numbers || !contactName) {
+    await showMenu(ctx, "Sesi sudah berakhir.\n\n");
+    return;
+  }
+  const contacts = numbers.map((tel, i) => ({
+    name: `${contactName} ${i + 1}`,
+    tel,
+  }));
+  const vcf = buildVcf(contacts);
+  const outName = safeFilename(fileBaseName || contactName) + ".vcf";
+  await ctx.replyWithDocument(
+    new InputFile(Buffer.from(vcf, "utf-8"), outName),
+    {
+      caption: `✅ Dibuat *${contacts.length}* kontak.\nNama kontak: *${contactName}*\nFile: \`${outName}\``,
+      parse_mode: "Markdown",
+    },
+  );
+  await showMenu(ctx);
 }
 
 async function handleDone(ctx: MyContext) {

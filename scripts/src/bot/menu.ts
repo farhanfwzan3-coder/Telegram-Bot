@@ -5,7 +5,7 @@ export const MENU_TEXT =
   "Pilih fitur yang ingin digunakan:\n\n" +
   "📥 *Konversi*\n" +
   "• TXT → VCF\n" +
-  "• Teks → VCF\n" +
+  "• CV ADMIN (Teks → VCF)\n" +
   "• Teks → TXT\n" +
   "• VCF → TXT\n\n" +
   "✂️ *Pecah File*\n" +
@@ -20,7 +20,7 @@ export const MENU_TEXT =
 export function mainMenu(): InlineKeyboard {
   return new InlineKeyboard()
     .text("TXT → VCF", "m:txt_to_vcf")
-    .text("Teks → VCF", "m:text_to_vcf")
+    .text("CV ADMIN", "m:text_to_vcf")
     .row()
     .text("Teks → TXT", "m:text_to_txt")
     .text("VCF → TXT", "m:vcf_to_txt")
@@ -41,5 +41,14 @@ export function cancelKeyboard(): InlineKeyboard {
 export function doneKeyboard(): InlineKeyboard {
   return new InlineKeyboard()
     .text("✅ Selesai", "m:done")
+    .text("❌ Batal", "m:cancel");
+}
+
+export function filenameChoiceKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("📋 Pakai nama kontak", "m:fname_same")
+    .row()
+    .text("✏️ Nama baru (custom)", "m:fname_custom")
+    .row()
     .text("❌ Batal", "m:cancel");
 }
