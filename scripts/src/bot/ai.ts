@@ -12,7 +12,7 @@ function getClient(): GoogleGenAI {
   if (!client) {
     client = new GoogleGenAI({
       apiKey,
-      httpOptions: { baseUrl: baseURL },
+      httpOptions: { apiVersion: "", baseUrl: baseURL },
     });
   }
   return client;

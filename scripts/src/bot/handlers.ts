@@ -149,10 +149,17 @@ export function setupBot(bot: Bot<MyContext>) {
     await handleDocument(ctx);
   });
 
+  const seenUpdates = new Set<number>();
   bot.on("message:photo", async (ctx) => {
     if (ctx.session.mode !== "rekap_gc") {
       await ctx.reply("Pilih 'Rekap GC (AI)' di /menu untuk kirim foto.");
       return;
+    }
+    if (seenUpdates.has(ctx.update.update_id)) return;
+    seenUpdates.add(ctx.update.update_id);
+    if (seenUpdates.size > 500) {
+      const first = seenUpdates.values().next().value;
+      if (first !== undefined) seenUpdates.delete(first);
     }
     await handleRekapPhoto(ctx);
   });
