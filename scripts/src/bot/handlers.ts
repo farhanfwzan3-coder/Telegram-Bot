@@ -8,6 +8,7 @@ import {
   safeFilename,
   splitIntoNFiles,
   splitVcfByCount,
+  expandListPattern,
 } from "./utils.js";
 import {
   cancelKeyboard,
@@ -178,7 +179,7 @@ async function promptForMode(ctx: MyContext) {
     split_txt: "Kirim file .txt",
     merge_vcf: "Kirim file .vcf (≥2), lalu Selesai",
     merge_txt: "Kirim file .txt (≥2), lalu Selesai",
-    list_gc: "Kirim daftar nama grup (1 per baris).",
+    list_gc: "Kirim pola, contoh: grupopo1-20\nBisa juga: grupopo5-50, grup 1-10",
     rekap_gc: "Kirim foto info grup (bisa banyak), lalu Selesai.",
   };
   const mode = ctx.session.mode!;
@@ -411,16 +412,12 @@ async function handleText(ctx: MyContext) {
     }
 
     case "list_gc": {
-      const names = text
-        .split(/\r?\n|,/)
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const names = expandListPattern(text);
       if (names.length === 0) {
-        await ctx.reply("Tidak ada nama.");
+        await ctx.reply("Format salah. Contoh: grupopo1-20");
         return;
       }
-      const list = names.map((n, i) => `${i + 1}. ${n}`).join("\n");
-      await ctx.reply(`${names.length} grup\n\n${list}`);
+      await ctx.reply(names.join("\n"));
       await track(ctx, "list_gc");
       resetSession(ctx);
       return;
@@ -644,8 +641,9 @@ async function handleRekapPhoto(ctx: MyContext) {
     const { countMembersInImage } = await import("./ai.js");
     count = await countMembersInImage(buf, "image/jpeg");
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
     console.error("AI error:", err);
-    await ctx.reply("AI error. Coba lagi.");
+    await ctx.reply(`AI error: ${msg.slice(0, 200)}`);
     return;
   }
   const list = (ctx.session.data.counts as number[] | undefined) || [];

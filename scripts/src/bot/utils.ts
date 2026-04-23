@@ -105,3 +105,22 @@ export function parseGroupedNumbers(text: string): NumberGroup[] {
   }
   return groups.filter((g) => g.numbers.length > 0);
 }
+
+export function expandListPattern(input: string): string[] {
+  const lines = input.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const out: string[] = [];
+  for (const line of lines) {
+    const m = line.match(/^(.*?)(\d+)\s*-\s*(\d+)$/);
+    if (m) {
+      const prefix = m[1];
+      const start = parseInt(m[2], 10);
+      const end = parseInt(m[3], 10);
+      if (Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start <= 5000) {
+        for (let i = start; i <= end; i++) out.push(`${prefix}${i}`);
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
