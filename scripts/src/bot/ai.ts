@@ -64,3 +64,13 @@ export async function analyzeGroupImage(
   const n = match ? parseInt(match[0].replace(/[.,]/g, ""), 10) : 0;
   return { name: "?", count: Number.isFinite(n) ? n : 0 };
 }
+
+export async function chatWithAI(prompt: string): Promise<string> {
+  const ai = getClient();
+  const res = await ai.models.generateContent({
+    model: "gemini-2.5-flash",
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    config: { maxOutputTokens: 8192 },
+  });
+  return (res.text || "").trim() || "(kosong)";
+}

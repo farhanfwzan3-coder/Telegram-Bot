@@ -18,7 +18,16 @@ import {
   splitCountKeyboard,
   yesNoSplitKeyboard,
 } from "./menu.js";
-import { getAllStats, getTotals, recordOp } from "./stats.js";
+import {
+  findUser,
+  getAllStats,
+  getTotals,
+  isBlockedById,
+  listBlocked,
+  recordOp,
+  setBlocked,
+  UserStat,
+} from "./stats.js";
 
 const ADMIN_USERNAME = "babewX";
 
@@ -87,6 +96,20 @@ function resetSession(ctx: MyContext) {
 export function setupBot(bot: Bot<MyContext>) {
   bot.use(session({ initial }));
 
+  bot.use(async (ctx, next) => {
+    if (ctx.from && !isAdmin(ctx) && (await isBlockedById(ctx.from.id))) {
+      if (ctx.message || ctx.callbackQuery) {
+        try {
+          await ctx.reply("Anda diblokir oleh admin.");
+        } catch {
+          /* ignore */
+        }
+      }
+      return;
+    }
+    await next();
+  });
+
   bot.command("start", (ctx) => showMenu(ctx));
   bot.command("menu", (ctx) => showMenu(ctx));
   bot.command("cancel", async (ctx) => {
@@ -100,6 +123,128 @@ export function setupBot(bot: Bot<MyContext>) {
       return;
     }
     await sendAdminStats(ctx);
+  });
+
+  bot.command("adminhelp", async (ctx) => {
+    if (!isAdmin(ctx)) return;
+    await ctx.reply(
+      "Admin:\n" +
+        "/admin — statistik\n" +
+        "/user <@username|id> — info pengguna\n" +
+        "/users [n] — daftar n pengguna terbaru (default 30)\n" +
+        "/block <@username|id> — blokir\n" +
+        "/unblock <@username|id> — buka blokir\n" +
+        "/blocked — daftar yang diblokir\n" +
+        "/broadcast <pesan> — kirim ke semua\n" +
+        "/ai <prompt> — chat AI",
+    );
+  });
+
+  bot.command("user", async (ctx) => {
+    if (!isAdmin(ctx)) return;
+    const arg = (ctx.match || "").trim();
+    if (!arg) {
+      await ctx.reply("Pakai: /user <@username|id>");
+      return;
+    }
+    const u = await findUser(arg);
+    if (!u) {
+      await ctx.reply("Tidak ditemukan.");
+      return;
+    }
+    await ctx.reply(formatUser(u));
+  });
+
+  bot.command("users", async (ctx) => {
+    if (!isAdmin(ctx)) return;
+    const n = Math.max(1, Math.min(100, parseInt((ctx.match || "30").trim(), 10) || 30));
+    const stats = await getAllStats();
+    const sorted = [...stats].sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)).slice(0, n);
+    if (sorted.length === 0) {
+      await ctx.reply("Belum ada pengguna.");
+      return;
+    }
+    const lines = sorted.map((s, i) => {
+      const tag = s.username ? `@${s.username}` : s.firstName || `id${s.id}`;
+      const flag = s.blocked ? " [BLOK]" : "";
+      return `${i + 1}. ${tag} (${s.total})${flag}`;
+    });
+    await ctx.reply(lines.join("\n"));
+  });
+
+  bot.command("block", async (ctx) => {
+    if (!isAdmin(ctx)) return;
+    const arg = (ctx.match || "").trim();
+    if (!arg) {
+      await ctx.reply("Pakai: /block <@username|id>");
+      return;
+    }
+    const u = await setBlocked(arg, true);
+    await ctx.reply(u ? `Diblokir: ${u.username ? "@" + u.username : "id" + u.id}` : "Tidak ditemukan.");
+  });
+
+  bot.command("unblock", async (ctx) => {
+    if (!isAdmin(ctx)) return;
+    const arg = (ctx.match || "").trim();
+    if (!arg) {
+      await ctx.reply("Pakai: /unblock <@username|id>");
+      return;
+    }
+    const u = await setBlocked(arg, false);
+    await ctx.reply(u ? `Dibuka: ${u.username ? "@" + u.username : "id" + u.id}` : "Tidak ditemukan.");
+  });
+
+  bot.command("blocked", async (ctx) => {
+    if (!isAdmin(ctx)) return;
+    const list = await listBlocked();
+    if (list.length === 0) {
+      await ctx.reply("Tidak ada yang diblokir.");
+      return;
+    }
+    const lines = list.map((s, i) => {
+      const tag = s.username ? `@${s.username}` : s.firstName || `id${s.id}`;
+      return `${i + 1}. ${tag} (id${s.id})`;
+    });
+    await ctx.reply(`${list.length} diblokir:\n${lines.join("\n")}`);
+  });
+
+  bot.command("broadcast", async (ctx) => {
+    if (!isAdmin(ctx)) return;
+    const msg = (ctx.match || "").trim();
+    if (!msg) {
+      await ctx.reply("Pakai: /broadcast <pesan>");
+      return;
+    }
+    const stats = await getAllStats();
+    let ok = 0;
+    let fail = 0;
+    for (const u of stats) {
+      if (u.blocked) continue;
+      try {
+        await ctx.api.sendMessage(u.id, msg);
+        ok++;
+      } catch {
+        fail++;
+      }
+    }
+    await ctx.reply(`Terkirim: ${ok}, gagal: ${fail}`);
+  });
+
+  bot.command("ai", async (ctx) => {
+    if (!isAdmin(ctx)) return;
+    const prompt = (ctx.match || "").trim();
+    if (!prompt) {
+      await ctx.reply("Pakai: /ai <pertanyaan>");
+      return;
+    }
+    try {
+      const { chatWithAI } = await import("./ai.js");
+      const reply = await chatWithAI(prompt);
+      await ctx.reply(reply.slice(0, 4000));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await ctx.reply(`AI error: ${msg.slice(0, 200)}`);
+    }
   });
 
   bot.callbackQuery(/^m:(.+)$/, async (ctx) => {
@@ -587,6 +732,24 @@ async function runSplitForMode(ctx: MyContext, n: number) {
   await sendVcfChunks(ctx, splitVcfByCount(contacts, n), baseName);
   await track(ctx, "split_vcf_contacts");
   resetSession(ctx);
+}
+
+function formatUser(u: UserStat): string {
+  const tag = u.username ? `@${u.username}` : u.firstName || `id${u.id}`;
+  const opsList = Object.entries(u.ops)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `  ${k}: ${v}`)
+    .join("\n");
+  return (
+    `${tag}\n` +
+    `id: ${u.id}\n` +
+    `nama: ${u.firstName || "-"}\n` +
+    `total: ${u.total}\n` +
+    `status: ${u.blocked ? "DIBLOKIR" : "aktif"}\n` +
+    `pertama: ${u.firstSeen.slice(0, 10)}\n` +
+    `terakhir: ${u.lastSeen.slice(0, 10)}\n` +
+    (opsList ? `ops:\n${opsList}` : "")
+  );
 }
 
 async function sendAdminStats(ctx: MyContext) {

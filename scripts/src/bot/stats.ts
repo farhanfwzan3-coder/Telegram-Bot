@@ -9,20 +9,30 @@ export interface UserStat {
   total: number;
   firstSeen: string;
   lastSeen: string;
+  blocked?: boolean;
+}
+
+interface StatsFile {
+  users: Record<string, UserStat>;
 }
 
 const FILE = path.resolve(process.cwd(), "scripts/data/stats.json");
 
-let cache: Record<string, UserStat> | null = null;
+let cache: StatsFile | null = null;
 let saveTimer: NodeJS.Timeout | null = null;
 
-async function load(): Promise<Record<string, UserStat>> {
+async function load(): Promise<StatsFile> {
   if (cache) return cache;
   try {
     const raw = await fs.readFile(FILE, "utf-8");
-    cache = JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && "users" in parsed) {
+      cache = parsed as StatsFile;
+    } else {
+      cache = { users: parsed as Record<string, UserStat> };
+    }
   } catch {
-    cache = {};
+    cache = { users: {} };
   }
   return cache!;
 }
@@ -46,7 +56,7 @@ export async function recordOp(
   op: string,
 ) {
   if (!user) return;
-  const data = await load();
+  const data = (await load()).users;
   const key = String(user.id);
   const now = new Date().toISOString();
   const existing = data[key];
@@ -71,7 +81,7 @@ export async function recordOp(
 }
 
 export async function getAllStats(): Promise<UserStat[]> {
-  const data = await load();
+  const data = (await load()).users;
   return Object.values(data).sort((a, b) => b.total - a.total);
 }
 
@@ -90,4 +100,38 @@ export async function getTotals(): Promise<{
     }
   }
   return { users: stats.length, ops, perOp };
+}
+
+function normalize(s: string): string {
+  return s.replace(/^@/, "").trim().toLowerCase();
+}
+
+export async function findUser(query: string): Promise<UserStat | null> {
+  const data = (await load()).users;
+  const q = normalize(query);
+  if (/^\d+$/.test(q)) {
+    return data[q] || null;
+  }
+  for (const u of Object.values(data)) {
+    if (u.username && u.username.toLowerCase() === q) return u;
+  }
+  return null;
+}
+
+export async function isBlockedById(id: number): Promise<boolean> {
+  const data = (await load()).users;
+  return !!data[String(id)]?.blocked;
+}
+
+export async function setBlocked(query: string, blocked: boolean): Promise<UserStat | null> {
+  const u = await findUser(query);
+  if (!u) return null;
+  u.blocked = blocked;
+  scheduleSave();
+  return u;
+}
+
+export async function listBlocked(): Promise<UserStat[]> {
+  const stats = await getAllStats();
+  return stats.filter((s) => s.blocked);
 }
