@@ -1,4 +1,4 @@
-import { Bot, Context, SessionFlavor } from "grammy";
+import { Bot, Context, SessionFlavor, webhookCallback } from "grammy";
 import http from "node:http";
 import { setupBot } from "./bot/handlers.js";
 
@@ -33,20 +33,47 @@ async function main() {
 
   if (process.env.NODE_ENV === "production") {
     const port = parseInt(process.env.PORT || "8080", 10);
+    const secretPath = `/tg/${token}`;
+    const handler = webhookCallback(bot, "http");
+
+    const baseUrl = process.env.REPLIT_DEPLOYMENT_URL || process.env.PUBLIC_URL;
+    if (baseUrl) {
+      try {
+        await bot.api.setWebhook(`${baseUrl}${secretPath}`, {
+          drop_pending_updates: false,
+        });
+        console.log(`Webhook set to ${baseUrl}${secretPath}`);
+      } catch (err) {
+        console.error("Failed to set webhook:", err);
+      }
+    }
+
     http
-      .createServer((req, res) => {
+      .createServer(async (req, res) => {
         if (req.url === "/" || req.url === "/healthz") {
           res.writeHead(200, { "Content-Type": "text/plain" });
           res.end("ok");
-        } else {
-          res.writeHead(404);
-          res.end();
+          return;
         }
+        if (req.method === "POST" && req.url === secretPath) {
+          try {
+            await handler(req, res);
+          } catch (err) {
+            console.error("Webhook error:", err);
+            if (!res.headersSent) {
+              res.writeHead(500);
+              res.end();
+            }
+          }
+          return;
+        }
+        res.writeHead(404);
+        res.end();
       })
-      .listen(port, () => console.log(`Health server on :${port}`));
+      .listen(port, () => console.log(`Listening on :${port}`));
+  } else {
+    await bot.start();
   }
-
-  await bot.start();
 }
 
 main().catch((err) => {
