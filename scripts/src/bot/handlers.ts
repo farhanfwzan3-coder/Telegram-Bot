@@ -634,43 +634,40 @@ async function handleRekapPhoto(ctx: MyContext) {
   const photos = ctx.message?.photo;
   if (!photos || photos.length === 0) return;
   const largest = photos[photos.length - 1];
-  const file = await ctx.api.getFile(largest.file_id);
-  const token = process.env.TELEGRAM_BOT_TOKEN!;
-  const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    await ctx.reply("Gagal unduh foto.");
-    return;
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  let count = 0;
-  try {
-    const { countMembersInImage } = await import("./ai.js");
-    count = await countMembersInImage(buf, "image/jpeg");
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error("AI error:", err);
-    await ctx.reply(`AI error: ${msg.slice(0, 200)}`);
-    return;
-  }
-  const list = (ctx.session.data.counts as number[] | undefined) || [];
-  list.push(count);
-  ctx.session.data.counts = list;
-  const total = list.reduce((a, b) => a + b, 0);
-  await ctx.reply(`Foto ${list.length}: ${count} anggota. Total sementara: ${total}`, {
-    reply_markup: doneKeyboard(),
-  });
+  const ids = (ctx.session.data.fileIds as string[] | undefined) || [];
+  ids.push(largest.file_id);
+  ctx.session.data.fileIds = ids;
 }
 
 async function finalizeRekap(ctx: MyContext) {
-  const list = (ctx.session.data.counts as number[] | undefined) || [];
-  if (list.length === 0) {
+  const ids = (ctx.session.data.fileIds as string[] | undefined) || [];
+  if (ids.length === 0) {
     await ctx.reply("Belum ada foto.");
     return;
   }
-  const total = list.reduce((a, b) => a + b, 0);
-  const detail = list.map((n, i) => `Foto ${i + 1}: ${n}`).join("\n");
-  await ctx.reply(`${detail}\n\nTotal: ${total} anggota (${list.length} grup)`);
+  await ctx.reply(`Memproses ${ids.length} foto...`);
+  const token = process.env.TELEGRAM_BOT_TOKEN!;
+  const { analyzeGroupImage } = await import("./ai.js");
+  const results: { name: string; count: number }[] = [];
+  for (const id of ids) {
+    try {
+      const file = await ctx.api.getFile(id);
+      const res = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`);
+      if (!res.ok) {
+        results.push({ name: "?", count: 0 });
+        continue;
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      const info = await analyzeGroupImage(buf, "image/jpeg");
+      results.push(info);
+    } catch (err) {
+      console.error("AI error:", err);
+      results.push({ name: "?", count: 0 });
+    }
+  }
+  const total = results.reduce((s, r) => s + r.count, 0);
+  const lines = results.map((r) => `${r.name}: ${r.count}`).join("\n");
+  await ctx.reply(`${lines}\n\nTotal: ${total}`);
   await track(ctx, "rekap_gc");
   resetSession(ctx);
 }

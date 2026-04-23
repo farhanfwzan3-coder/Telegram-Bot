@@ -18,10 +18,15 @@ function getClient(): GoogleGenAI {
   return client;
 }
 
-export async function countMembersInImage(
+export interface GroupInfo {
+  name: string;
+  count: number;
+}
+
+export async function analyzeGroupImage(
   imageBytes: Buffer,
   mimeType: string,
-): Promise<number> {
+): Promise<GroupInfo> {
   const ai = getClient();
   const res = await ai.models.generateContent({
     model: "gemini-2.5-flash",
@@ -37,16 +42,25 @@ export async function countMembersInImage(
           },
           {
             text:
-              "Ini screenshot info grup chat (WhatsApp/Telegram). Cari teks jumlah anggota grup (contoh: '142 anggota', '142 members', '142 participants'). Balas HANYA satu angka (jumlah anggota). Jika tidak yakin, balas 0.",
+              "Ini screenshot info grup chat (WhatsApp/Telegram). Ambil NAMA GRUP dan JUMLAH ANGGOTA. Bisa lebih dari satu grup dalam satu gambar. Balas HANYA JSON array, tanpa markdown, format: [{\"name\":\"Nama Grup\",\"count\":123}]. Jika tidak ada, balas [].",
           },
         ],
       },
     ],
-    config: { maxOutputTokens: 8192 },
+    config: { maxOutputTokens: 8192, responseMimeType: "application/json" },
   });
   const text = (res.text || "").trim();
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const total = parsed.reduce((s: number, p: { count?: number }) => s + (Number(p.count) || 0), 0);
+      const names = parsed.map((p: { name?: string }) => p.name || "?").join(" + ");
+      return { name: names, count: total };
+    }
+  } catch {
+    // fallback below
+  }
   const match = text.match(/\d[\d.,]*/);
-  if (!match) return 0;
-  const n = parseInt(match[0].replace(/[.,]/g, ""), 10);
-  return Number.isFinite(n) ? n : 0;
+  const n = match ? parseInt(match[0].replace(/[.,]/g, ""), 10) : 0;
+  return { name: "?", count: Number.isFinite(n) ? n : 0 };
 }
