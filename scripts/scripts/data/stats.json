@@ -1,47 +1,60 @@
 {
-  "8419578807": {
-    "id": 8419578807,
-    "username": "babewX",
-    "firstName": "𝔧𝔲𝔫𝔟𝔞𝔬",
-    "ops": {
-      "list_gc": 4,
-      "rekap_gc": 3
+  "users": {
+    "8419578807": {
+      "id": 8419578807,
+      "username": "babewX",
+      "firstName": "𝔧𝔲𝔫𝔟𝔞𝔬",
+      "ops": {
+        "list_gc": 4,
+        "rekap_gc": 3
+      },
+      "total": 7,
+      "firstSeen": "2026-04-22T12:23:37.657Z",
+      "lastSeen": "2026-04-23T14:16:12.240Z"
     },
-    "total": 7,
-    "firstSeen": "2026-04-22T12:23:37.657Z",
-    "lastSeen": "2026-04-23T14:16:12.240Z"
-  },
-  "6160007259": {
-    "id": 6160007259,
-    "username": "callliandra",
-    "firstName": "callliandra",
-    "ops": {
-      "txt_to_vcf": 1
+    "6160007259": {
+      "id": 6160007259,
+      "username": "callliandra",
+      "firstName": "callliandra",
+      "ops": {
+        "txt_to_vcf": 1
+      },
+      "total": 1,
+      "firstSeen": "2026-04-22T14:22:52.587Z",
+      "lastSeen": "2026-04-22T14:22:52.587Z"
     },
-    "total": 1,
-    "firstSeen": "2026-04-22T14:22:52.587Z",
-    "lastSeen": "2026-04-22T14:22:52.587Z"
-  },
-  "7614830393": {
-    "id": 7614830393,
-    "username": "allenovaina",
-    "firstName": "αllҽղօѵαíղα",
-    "ops": {
-      "rekap_gc": 1
+    "7614830393": {
+      "id": 7614830393,
+      "username": "allenovaina",
+      "firstName": "αllҽղօѵαíղα",
+      "ops": {
+        "rekap_gc": 1
+      },
+      "total": 1,
+      "firstSeen": "2026-04-23T13:39:46.076Z",
+      "lastSeen": "2026-04-23T13:39:46.076Z"
     },
-    "total": 1,
-    "firstSeen": "2026-04-23T13:39:46.076Z",
-    "lastSeen": "2026-04-23T13:39:46.076Z"
-  },
-  "6276156144": {
-    "id": 6276156144,
-    "username": "Nobody_take",
-    "firstName": "A<3",
-    "ops": {
-      "txt_to_vcf": 1
+    "6276156144": {
+      "id": 6276156144,
+      "username": "Nobody_take",
+      "firstName": "A<3",
+      "ops": {
+        "txt_to_vcf": 1
+      },
+      "total": 1,
+      "firstSeen": "2026-04-23T14:15:10.716Z",
+      "lastSeen": "2026-04-23T14:15:10.716Z"
     },
-    "total": 1,
-    "firstSeen": "2026-04-23T14:15:10.716Z",
-    "lastSeen": "2026-04-23T14:15:10.716Z"
+    "7497399818": {
+      "id": 7497399818,
+      "username": "gegeank",
+      "firstName": "baby",
+      "ops": {
+        "list_gc": 3
+      },
+      "total": 3,
+      "firstSeen": "2026-04-23T16:51:51.377Z",
+      "lastSeen": "2026-04-23T16:53:22.658Z"
+    }
   }
 }
