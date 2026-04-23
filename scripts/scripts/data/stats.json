@@ -4,12 +4,12 @@
     "username": "babewX",
     "firstName": "𝔧𝔲𝔫𝔟𝔞𝔬",
     "ops": {
-      "list_gc": 3,
-      "rekap_gc": 1
+      "list_gc": 4,
+      "rekap_gc": 3
     },
-    "total": 4,
+    "total": 7,
     "firstSeen": "2026-04-22T12:23:37.657Z",
-    "lastSeen": "2026-04-23T13:27:17.011Z"
+    "lastSeen": "2026-04-23T14:16:12.240Z"
   },
   "6160007259": {
     "id": 6160007259,
@@ -21,5 +21,27 @@
     "total": 1,
     "firstSeen": "2026-04-22T14:22:52.587Z",
     "lastSeen": "2026-04-22T14:22:52.587Z"
+  },
+  "7614830393": {
+    "id": 7614830393,
+    "username": "allenovaina",
+    "firstName": "αllҽղօѵαíղα",
+    "ops": {
+      "rekap_gc": 1
+    },
+    "total": 1,
+    "firstSeen": "2026-04-23T13:39:46.076Z",
+    "lastSeen": "2026-04-23T13:39:46.076Z"
+  },
+  "6276156144": {
+    "id": 6276156144,
+    "username": "Nobody_take",
+    "firstName": "A<3",
+    "ops": {
+      "txt_to_vcf": 1
+    },
+    "total": 1,
+    "firstSeen": "2026-04-23T14:15:10.716Z",
+    "lastSeen": "2026-04-23T14:15:10.716Z"
   }
 }
