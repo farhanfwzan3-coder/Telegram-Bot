@@ -1,4 +1,5 @@
 import { Bot, Context, SessionFlavor } from "grammy";
+import http from "node:http";
 import { setupBot } from "./bot/handlers.js";
 
 interface SessionData {
@@ -29,6 +30,20 @@ async function main() {
   ]);
   const me = await bot.api.getMe();
   console.log(`Bot @${me.username} started`);
+
+  const port = parseInt(process.env.PORT || "8080", 10);
+  http
+    .createServer((req, res) => {
+      if (req.url === "/" || req.url === "/healthz") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("ok");
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    })
+    .listen(port, () => console.log(`Health server on :${port}`));
+
   await bot.start();
 }
 

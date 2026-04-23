@@ -6,6 +6,8 @@
   "scripts": {
     "hello": "tsx ./src/hello.ts",
     "bot": "tsx ./src/bot.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node ./dist/bot.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
